@@ -5094,7 +5094,7 @@ async def handle(update, ctx, d):
         for k, l in NUMS[grp]:
             kind, key = k.split(":"); v = val(kind, key); lines.append(f"{l}: <b>{esc(mask(key, str(v)))}</b>")
             kb.append([B(f"✏️ {l}", callback_data=f"a:num:{grp}:{k}")])
-                t = {"eco": "💰 اقتصاد", "self": "👻 قیمت سلف", "bet": "🎰 شرطبندی", "sys": "🔧 سیستم", "reply": "⏱ رفتار پاسخ‌ها", "league": "🏆 لیگ و دوئل", "prize": "🎁 جوایز هفته و فصل", "mission": "🎯 ماموریت‌های روزانه", "assist": "🤖 دستیار و یادگیری"}.get(grp, "⚙️ تنظیمات")
+        t = {"eco": "💰 اقتصاد", "self": "👻 قیمت سلف", "bet": "🎰 شرطبندی", "sys": "🔧 سیستم", "reply": "⏱ رفتار پاسخ‌ها", "league": "🏆 لیگ و دوئل", "prize": "🎁 جوایز هفته و فصل", "mission": "🎯 ماموریت‌های روزانه", "assist": "🤖 دستیار و یادگیری"}.get(grp, "⚙️ تنظیمات")
         extra = f"\n\n🎯 مجموع شانس‌ها: برد {get_int('bet_win_pct')} + باخت {get_int('bet_lose_pct')} + مساوی {100 - get_int('bet_win_pct') - get_int('bet_lose_pct')} = 100" if grp == "bet" else ""
         await show(update, f"<b>{t}</b>\n━━━━━━━━━━━━━━━\n" + "\n".join(lines) + extra, kb + bk()); return
     if a == "num":

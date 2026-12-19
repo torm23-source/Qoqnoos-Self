@@ -56,13 +56,13 @@ _load_embedded()
 import texts, ai_brain, selfcmds, selfcmds2, ui, admin_panel
 
 # ============ CONFIG ============
-BOT_TOKEN = os.getenv("BOT_TOKEN", "PUT_YOUR_BOT_TOKEN_HERE")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "8231422443:AAFdNkbf_VDwVnrMw-OdVtrV53UCedoMKJA")
 ADMIN_ID = 8859202947
 API_ID = 31195676
-API_HASH = os.getenv("API_HASH", "PUT_YOUR_API_HASH_HERE")
+API_HASH = os.getenv("API_HASH", "5f9be8f60a8c0d85fd034ecb2d8c3752")
 DB_PATH = "qoqnoos.db"
 SESSIONS_DIR = "sessions"
-AI_API_KEY = os.getenv("AI_API_KEY", "")
+AI_API_KEY = os.getenv("AI_API_KEY", "https://api.groq.com/openai/v1/chat/YOUR")
 BOT_USERNAME = ""
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STARTED_AT = time.time()

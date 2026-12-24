@@ -56,17 +56,61 @@ _load_embedded()
 import texts, ai_brain, selfcmds, selfcmds2, ui, admin_panel
 
 # ============ CONFIG ============
-BOT_TOKEN = os.getenv("BOT_TOKEN", "8231422443:AAFdNkbf_VDwVnrMw-OdVtrV53UCedoMKJA")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "PUT_YOUR_BOT_TOKEN_HERE")
 ADMIN_ID = 8859202947
 API_ID = 31195676
-API_HASH = os.getenv("API_HASH", "5f9be8f60a8c0d85fd034ecb2d8c3752")
-DB_PATH = "qoqnoos.db"
-SESSIONS_DIR = "sessions"
-AI_API_KEY = os.getenv("AI_API_KEY", "https://api.groq.com/openai/v1/chat/YOUR")
-BOT_USERNAME = ""
+API_HASH = os.getenv("API_HASH", "PUT_YOUR_API_HASH_HERE")
+DB_NAME = "qoqnoos.db"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _pick_data_dir():
+    """پوشه‌ی ثابت داده‌ها (دیتابیس + سشن‌ها + بکاپ‌ها) — بیرون از پوشه‌ی کد، تا با آپدیت سورس پاک نشه.
+    با متغیر محیطی QOQ_DATA_DIR می‌تونی عوضش کنی. پیش‌فرض: پوشه‌ی qoqnoos_data توی home."""
+    cands = []
+    if os.getenv("QOQ_DATA_DIR"): cands.append(os.getenv("QOQ_DATA_DIR"))
+    cands.append(os.path.join(os.path.expanduser("~"), "qoqnoos_data"))
+    cands.append(os.path.join(BASE_DIR, "qoqnoos_data"))
+    for d in cands:
+        try:
+            os.makedirs(d, exist_ok=True)
+            t = os.path.join(d, ".w"); open(t, "w").write("1"); os.remove(t)
+            return d
+        except Exception: continue
+    return BASE_DIR
+
+
+DATA_DIR = _pick_data_dir()
+DB_PATH = os.path.join(DATA_DIR, DB_NAME)
+SESSIONS_DIR = os.path.join(DATA_DIR, "sessions")
+BACKUP_DIR = os.path.join(DATA_DIR, "backups")
+
+
+def _migrate_legacy_data():
+    """اگه نسخه‌ی قبلی کنار سورس دیتابیس/سشن ساخته بود، یک‌بار (کپی، نه حذف) به پوشه‌ی جدید منتقل می‌شه"""
+    import shutil
+    try:
+        if os.path.exists(DB_PATH): return
+        for base in dict.fromkeys([BASE_DIR, os.getcwd()]):
+            old = os.path.join(base, DB_NAME)
+            if os.path.exists(old) and os.path.abspath(old) != os.path.abspath(DB_PATH):
+                shutil.copy2(old, DB_PATH)
+                osd = os.path.join(base, "sessions")
+                if os.path.isdir(osd) and os.path.abspath(osd) != os.path.abspath(SESSIONS_DIR):
+                    os.makedirs(SESSIONS_DIR, exist_ok=True)
+                    for fn in os.listdir(osd):
+                        if not os.path.exists(os.path.join(SESSIONS_DIR, fn)): shutil.copy2(os.path.join(osd, fn), os.path.join(SESSIONS_DIR, fn))
+                print(f"📦 داده‌های قبلی از {base} به {DATA_DIR} منتقل شد.")
+                return
+    except Exception as e: print(f"⚠️ انتقال داده‌های قبلی ناموفق بود: {e}")
+
+
+_migrate_legacy_data()
+os.makedirs(SESSIONS_DIR, exist_ok=True); os.makedirs(BACKUP_DIR, exist_ok=True)
+AI_API_KEY = os.getenv("AI_API_KEY", "")
+BOT_USERNAME = ""
 STARTED_AT = time.time()
-VERSION = "4.4"
+VERSION = "1.5"
 # ============ SERVER / HOST — سرور یا هاست (اختیاری) ============
 # اگه سرور (VPS) خریدی مشخصاتش رو همین‌جا پر کن؛ ربات موقع اجرا خودش رو (با دیتابیس و سشن‌ها) روی سرور نصب و روشن می‌کنه
 # و دیگه لازم نیست گوشیت روشن بمونه. اگه خالی بذاری همه‌چیز مثل قبل روی همین گوشی/سیستم اجرا می‌شه (گوشی = واسط).
@@ -117,9 +161,9 @@ def deploy_to_server():
             try: sf.stat(path); return True
             except IOError: return False
         if SERVER_SYNC_DATA:
-            dbp = os.path.join(BASE_DIR, DB_PATH)
-            if os.path.exists(dbp) and not remote_has(f"{SERVER_DIR}/{DB_PATH}"): sf.put(dbp, f"{SERVER_DIR}/{DB_PATH}")
-            sd = os.path.join(BASE_DIR, SESSIONS_DIR)
+            dbp = DB_PATH
+            if os.path.exists(dbp) and not remote_has(f"{SERVER_DIR}/{DB_NAME}"): sf.put(dbp, f"{SERVER_DIR}/{DB_NAME}")
+            sd = SESSIONS_DIR
             if os.path.isdir(sd):
                 for fn in os.listdir(sd):
                     if not remote_has(f"{SERVER_DIR}/sessions/{fn}"): sf.put(os.path.join(sd, fn), f"{SERVER_DIR}/sessions/{fn}")
@@ -194,6 +238,9 @@ AI_MODEL = "llama-3.3-70b-versatile"
 DEFAULT_PRICES = {"self_activate":50,"self_per_day":10,"ai_per_minute":2,
     "daily":5,"new_user":3,"referral_bonus":50,"config":5,"bet":1}
 DEFAULT_SETTINGS = {
+    "paid_mode": "0", "card_name": "ابوالفضل مدنی", "card_number": "6037998218000270", "card_enabled": "1", "gw_enabled": "0",
+    "gw_merchant": "", "gw_sandbox": "0", "gw_callback": "", "ref_paid_days": "2", "pay_min": "10000", "pay_max": "10000000",
+    "pp_30": "150000", "pp_90": "400000", "pp_180": "700000", "auto_backup": "1", "backup_hours": "24",
     "force_channel": "", "force_channel_enabled": "0",
     "enemy_default_words": "جوابت رو بعداً می‌دم 😏\nاینقدر حرف نزن 😎\nنوبتت تموم شد 🕶\nبه من چه 🤷‍♂️",
     "friend_default_words": "سلام دوست خوبم ❤️\nخوش اومدی 🌸\nقربونت برم 🥰",
@@ -393,6 +440,22 @@ def get_title(c):
 
 # ============ DB ============
 db = None
+SCHEMA_EXTRA = [
+    "CREATE TABLE IF NOT EXISTS twallet (user_id INTEGER PRIMARY KEY, bal INTEGER DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS err_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, place TEXT, msg TEXT)",
+    "CREATE TABLE IF NOT EXISTS wtx (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, kind TEXT, amount INTEGER, meta TEXT, created_at REAL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount INTEGER DEFAULT 0, kind TEXT, file_id TEXT DEFAULT '', status TEXT DEFAULT 'pending', created_at REAL DEFAULT 0, decided_by INTEGER DEFAULT 0, note TEXT DEFAULT '', authority TEXT DEFAULT '', ref_id TEXT DEFAULT '')",
+    "CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, kind TEXT, days INTEGER DEFAULT 0, price INTEGER DEFAULT 0, created_at REAL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, body TEXT, ts REAL)",
+    "CREATE TABLE IF NOT EXISTS teams (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, owner_id INTEGER, created_at REAL DEFAULT 0, points INTEGER DEFAULT 0, week_points INTEGER DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS team_members (user_id INTEGER PRIMARY KEY, team_id INTEGER, joined_at REAL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS bazaar (id INTEGER PRIMARY KEY AUTOINCREMENT, seller_id INTEGER, kind TEXT, qty INTEGER, price INTEGER, status TEXT DEFAULT 'open', buyer_id INTEGER DEFAULT 0, created_at REAL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS tourney (id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT DEFAULT 'reg', fee INTEGER DEFAULT 0, prize INTEGER DEFAULT 0, size INTEGER DEFAULT 8, round INTEGER DEFAULT 0, starts_at REAL DEFAULT 0, created_at REAL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS tourney_p (tid INTEGER, user_id INTEGER, alive INTEGER DEFAULT 1, PRIMARY KEY (tid, user_id))",
+    "CREATE TABLE IF NOT EXISTS sched_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT, send_at REAL, done INTEGER DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS post_stats (id INTEGER PRIMARY KEY AUTOINCREMENT, hour INTEGER, views INTEGER DEFAULT 0, ts REAL)",
+    "CREATE TABLE IF NOT EXISTS grp_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, chat_id INTEGER, user_id INTEGER, text TEXT)",
+]
 
 def dbq(q, p=()):
     c = db.cursor(); c.execute(q, p); db.commit(); return c
@@ -403,7 +466,11 @@ def all_(q, p=()): return db.cursor().execute(q, p).fetchall()
 def init_db():
     global db
     db = sqlite3.connect(DB_PATH, check_same_thread=False)
-    for q in [
+    ensure_schema()
+
+def ensure_schema():
+    """ساخت/تکمیل جدول‌ها روی اتصال فعلی (بعد از بازگردانی بکاپ هم صدا زده می‌شه)"""
+    for q in SCHEMA_EXTRA + [
         "CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, credits INTEGER DEFAULT 0, is_admin INTEGER DEFAULT 0, banned INTEGER DEFAULT 0, last_daily REAL DEFAULT 0, daily_streak INTEGER DEFAULT 0, referred_by INTEGER DEFAULT 0, created_at REAL)",
         "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)",
         "CREATE TABLE IF NOT EXISTS auto_replies (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER, target_id INTEGER, category TEXT, reply_text TEXT)",
@@ -441,7 +508,8 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS ix_tx_user ON transactions(user_id, created_at)",
     ]:
         db.execute(q)
-    for q in ("ALTER TABLE users ADD COLUMN last_seen REAL DEFAULT 0",
+    for q in ("ALTER TABLE reminders ADD COLUMN rep INTEGER DEFAULT 0",
+              "ALTER TABLE users ADD COLUMN last_seen REAL DEFAULT 0",
               "ALTER TABLE users ADD COLUMN msg_count INTEGER DEFAULT 0"):
         try: db.execute(q)
         except sqlite3.OperationalError: pass
@@ -458,11 +526,12 @@ def apply_referral(uid, ref):
     """پاداش دعوت رو یک‌بار به دعوت‌کننده می‌ده. True = اعمال شد"""
     try: ref = int(ref)
     except Exception: return False
-    if not ref or ref == uid or not feat("feat_referral"): return False
+    if not ref or ref == uid or not (feat("feat_referral") or paid_mode()): return False
     if not one("SELECT 1 FROM users WHERE user_id=?", (ref,)): return False
     r = one("SELECT referred_by FROM users WHERE user_id=?", (uid,))
     if not r or r[0]: return False
     dbq("UPDATE users SET referred_by=? WHERE user_id=?", (ref, uid))
+    if paid_mode(): return True          # در حالت پولی پاداش دعوت = روز سلف بعد از خرید (paid_referral_reward)
     b = get_price("referral_bonus"); add_credits(ref, b); log_tx(ref, "referral", b, {"from": uid})
     log_event(ref, "referral", {"new_user": uid})
     notify_admin(f"🔗 <b>رفرال جدید</b>\n👤 <code>{ref}</code> ← <code>{uid}</code> (+{b} سکه)")
@@ -472,7 +541,7 @@ def apply_referral(uid, ref):
 def ensure_user(uid, un=None, fn=None, ref=0):
     if not one("SELECT 1 FROM users WHERE user_id=?", (uid,)):
         dbq("INSERT INTO users (user_id,username,first_name,credits,referred_by,created_at,last_seen) VALUES (?,?,?,?,?,?,?)",
-            (uid, un, fn, get_price("new_user"), 0, time.time(), time.time()))
+            (uid, un, fn, 0 if paid_mode() else get_price("new_user"), 0, time.time(), time.time()))
         if ref: apply_referral(uid, ref)
         ref = one("SELECT referred_by FROM users WHERE user_id=?", (uid,))[0]
         log_event(uid, "join", {"ref": ref})
@@ -555,6 +624,34 @@ def get_ar_setting(uid):
     return {"online_reply_enabled":bool(r[1]),"online_reply_text":r[2] or "",
         "online_reply_delay":r[3] or 5,"reply_reply_enabled":bool(r[4]),
         "reply_reply_text":r[5] or "چیزی نگفتی!","smart_reply_enabled":bool(r[6])}
+
+OFFLINE_PRESETS = {
+    "rasmi": "🌙 سلام، در حال حاضر آفلاین هستم و در اولین فرصت پاسخ می‌دهم. ممنون از صبوری شما.",
+    "kootah": "🌙 سلام؛ فعلاً در دسترس نیستم. پیام شما را می‌بینم و پاسخ می‌دهم.",
+    "kar": "💼 سلام، در حال حاضر مشغول هستم. لطفاً پیام خود را بگذارید؛ {back}پاسخ می‌دهم.",
+    "khab": "😴 سلام، الان در زمان استراحت هستم. {back}پاسخ شما را خواهم داد.",
+}
+OFFLINE_DEFAULT = OFFLINE_PRESETS["rasmi"]
+
+def _in_sched(spec, now=None):
+    """spec مثل «23:00-08:00»؛ True اگه الان داخل بازه باشه"""
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$", spec or "")
+    if not m: return False
+    a = int(m.group(1)) * 60 + int(m.group(2)); b = int(m.group(3)) * 60 + int(m.group(4))
+    n = (now or datetime.now(_tehran_tz())); cur = n.hour * 60 + n.minute
+    return (a <= cur < b) if a <= b else (cur >= a or cur < b)
+
+def offline_now(owner):
+    """True اگه صاحب سلف آفلاینه: توی بازهٔ زمان‌بندی‌شده، یا مدتی پیام نفرستاده"""
+    spec = get_setting(f"offline_sched_{owner}")
+    if spec: return _in_sched(spec)
+    return time.time() - last_out.get(owner, 0) >= get_int(f"offline_min_{owner}", get_int("offline_auto_min", 10)) * 60
+
+def offline_text(owner, ar=None):
+    ar = ar or get_ar_setting(owner)
+    t = ar.get("online_reply_text") or OFFLINE_DEFAULT
+    back = get_setting(f"offline_back_{owner}").strip()
+    return t.replace("{back}", f"حدود ساعت {back} " if back else "")
 
 def set_ar(uid, f, v):
     get_ar_setting(uid); dbq(f"UPDATE auto_reply_settings SET {f}=? WHERE user_id=?", (v, uid))
@@ -839,28 +936,38 @@ def _ai_client():
     return _AI_CLI
 
 
+AI_SYSTEM_DEFAULT = ("تو «ققنوس»، دستیار هوشمند فارسی‌زبان هستی. پاسخ‌ها را به فارسی روان و محترمانه بنویس، دقیق، کوتاه و کاربردی باشند. "
+                     "اگر چیزی را نمی‌دانی صادقانه بگو و حدس‌زدن را به‌عنوان واقعیت ارائه نکن. برای پرسش‌های محاسباتی یا فنی، مرحله‌به‌مرحله و کوتاه توضیح بده. "
+                     "از توهین، محتوای نامناسب و ادعاهای پزشکی/حقوقی قطعی پرهیز کن.")
+
 async def ai_ask(prompt, system=None, history=None):
     key = (get_setting("ai_api_key") or AI_API_KEY or "").strip()
-    brain = feat("feat_ai_brain")
+    brain = feat("feat_ai_brain"); api_ok = bool(key and feat("ai_use_api") and httpx is not None)
     if brain and not history:
         r, sc = ai_brain.reply(prompt)
-        if r and (sc >= 0.84 or not (key and feat("ai_use_api"))): return r
-    if key and feat("ai_use_api") and httpx is not None:
+        # وقتی API هست فقط تطبیق تقریباً دقیق از مغز آفلاین جواب می‌گیره تا جواب‌های کلی و کم‌کیفیت نده
+        if r and (sc >= (0.96 if api_ok else 0.84)): return r
+    if api_ok:
         base = (get_setting("ai_base_url") or AI_BASE_URL).rstrip("/"); model = get_setting("ai_model") or AI_MODEL
-        msgs = list(history or []) + [{"role": "user", "content": prompt}]
-        if system: msgs.insert(0, {"role": "system", "content": system})
-        try:
-            r = await _ai_client().post(f"{base}/chat/completions", timeout=get_int("ai_timeout", 12),
-                                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                                        json={"model": model, "messages": msgs, "max_tokens": get_int("ai_max_tokens", 300)})
-            if r.status_code == 200:
-                d = r.json()
-                if d.get("choices"): return d["choices"][0]["message"]["content"].strip()
-            log.warning(f"ai http {r.status_code}: {r.text[:150]}")
-        except Exception as e:
-            log.error(f"ai_ask: {type(e).__name__}: {e}")        # تایم‌اوت → سریع می‌ره سراغ مغز آفلاین
+        sysmsg = (get_setting("ai_system") or AI_SYSTEM_DEFAULT) + (("\n" + system) if system else "")
+        msgs = [{"role": "system", "content": sysmsg}] + list(history or []) + [{"role": "user", "content": prompt}]
+        payload = {"model": model, "messages": msgs, "max_tokens": get_int("ai_max_tokens", 700), "temperature": 0.6}
+        for attempt in (1, 2):
+            try:
+                r = await _ai_client().post(f"{base}/chat/completions", timeout=get_int("ai_timeout", 30),
+                                            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, json=payload)
+                if r.status_code == 200:
+                    d = r.json()
+                    if d.get("choices"):
+                        out = (d["choices"][0]["message"].get("content") or "").strip()
+                        if out: return out
+                log.warning(f"ai http {r.status_code}: {r.text[:150]}"); log_err("ai", f"{r.status_code} {r.text[:120]}")
+                if r.status_code < 500 and r.status_code != 429: break
+            except Exception as e:
+                log.error(f"ai_ask: {type(e).__name__}: {e}"); log_err("ai", f"{type(e).__name__}: {e}")
+            await asyncio.sleep(1.5)
     if brain: return ai_brain.reply_or_fallback(prompt)
-    return "🤖 هوش مصنوعی توسط ادمین خاموش شده."
+    return "🤖 هوش مصنوعی در دسترس نیست (غیرفعال است یا کلید API تنظیم نشده)."
 
 
 # ============ دستیار پی‌وی + یادگیری سبک ============
@@ -1228,6 +1335,11 @@ async def on_self_incoming(event, owner):
     if await selfcmds.reply_to_reply(event, owner): return
 
     txt = (event.text or "").strip()
+    if txt and event.is_private and sw(owner, "tone_detect", 0):
+        try:
+            tg = selfcmds2.tone_guess(txt)
+            if not tg.startswith("😐"): report_sync(owner, "newpv", f"🎭 لحن پیام <code>{event.sender_id}</code>: {tg}")
+        except Exception as e: log.debug(f"tone: {e}")
     if txt and event.is_private and sw(owner, "assistant", 0):
         try:
             if await assistant_handle(event, owner, txt):
@@ -1258,14 +1370,16 @@ async def on_self_incoming(event, owner):
             return
 
     if event.is_private and sw(owner, "auto_reply_offline", 0):
-        ar = get_ar_setting(owner)
-        if ar["online_reply_text"] and time.time() - last_reply.get(("away", owner, cid), 0) > 3600:
+        ar = get_ar_setting(owner); now_t = time.time()
+        if offline_now(owner) and now_t - last_reply.get(("away", owner, cid), 0) > 3600:
             try:
-                await auto_reply(event, ar["online_reply_text"]); last_reply[("away", owner, cid)] = time.time()
-            except Exception: pass
+                await auto_reply(event, offline_text(owner, ar)); last_reply[("away", owner, cid)] = now_t
+                report_sync(owner, "newpv", f"🌙 پاسخ آفلاین به <code>{event.sender_id}</code> ارسال شد")
+            except Exception as e: log.debug(f"offline reply: {e}")
 
 
 async def make_self_handlers(owner):
+    last_out.setdefault(owner, time.time())
     async def outgoing(event):
         try:
             text = (event.raw_text or "").strip()
@@ -1282,6 +1396,11 @@ async def make_self_handlers(owner):
                 return
             parts = text[1:].split()
             if not parts: return
+            if sw(owner, "rp_cmdlog", 0):
+                _sec = selfcmds2.nz(parts[0]) in ("رمز", "گاوصندوق", "گاوصندوق تنظیم", "ذخیره رمز", "نمایش رمز", "password", "پسورد")
+                report_sync(owner, "cmdlog", f"🧾 <code>.{html.escape(parts[0])}</code>" + ("" if _sec else f" {html.escape(' '.join(parts[1:])[:80])}"))
+            if paid_mode() and selfcmds2.nz(parts[0]) in PAID_BLOCK_CMDS:
+                await SelfEvt(event).reply("ℹ️ این دستور در حالت اشتراکی فعال نیست.", parse_mode="html"); return
             m2 = selfcmds2.match(parts)
             if m2:
                 if owner in self_paused: return
@@ -1299,6 +1418,7 @@ async def make_self_handlers(owner):
 
     return outgoing, incoming
 
+PAID_BLOCK_CMDS = {"چالش", "duel", "لیگ", "league", "ماموریت", "ماموریت ها", "missions", "جدول", "جدول هفته", "گردونه", "حدس", "شرطبندی", "bet", "موجودی", "انتقال", "سکه"}
 PHRASE_SELF = {("حذف","سکوت"):"حذف_سکوت",("حذف","دشمن"):"حذف_دشمن",
     ("حذف","دوست"):"حذف_دوست",("حذف","رفیق"):"حذف_رفیق",
     ("نقل","قول"):"نقل_قول",("همیشه","آنلاین"):"آنلاین_همیشه",
@@ -1322,9 +1442,11 @@ async def setup_self_handlers(owner):
         c.add_event_handler(out, events.NewMessage(outgoing=True))
         c.add_event_handler(inc, events.NewMessage(incoming=True))
         try:
-            on_del, on_act = make_extra_handlers(owner)
+            on_del, on_act, on_edt, on_xin = make_extra_handlers(owner)
             c.add_event_handler(on_del, events.MessageDeleted())
             c.add_event_handler(on_act, events.ChatAction())
+            c.add_event_handler(on_edt, events.MessageEdited())
+            c.add_event_handler(on_xin, events.NewMessage(incoming=True))
         except Exception as e: log.warning(f"extra handlers: {e}")
         handlers_ready.add(owner); log.info(f"self {owner} ready")
         if get_setting(f"welcome_{owner}") == "1":
@@ -1383,7 +1505,7 @@ async def ai_billing(app):
     while True:
         try:
             for oid in list(ai_enabled.keys()):
-                if not ai_enabled.get(oid): continue
+                if not ai_enabled.get(oid) or paid_mode(): continue
                 cost = get_price("ai_per_minute")
                 if cost > 0:
                     if get_credits(oid) < cost:
@@ -1522,6 +1644,549 @@ async def refresh_bot_username(bot):
     except Exception as e: log.error(f"get_me: {e}")
     return BOT_USERNAME
 
+# ============ بکاپ و بازگردانی ============
+import zipfile, shutil, tempfile
+
+def log_err(place, msg):
+    """ثبت خطا در جدول err_log (برای صفحهٔ «خطاها» در پنل ادمین)"""
+    try:
+        dbq("INSERT INTO err_log (ts,place,msg) VALUES (?,?,?)", (time.time(), str(place)[:60], str(msg)[:600]))
+        dbq("DELETE FROM err_log WHERE id < (SELECT COALESCE(MAX(id),0)-500 FROM err_log)")
+    except Exception: pass
+
+def _prune_backups(keep=5):
+    try:
+        fs = sorted([f for f in os.listdir(BACKUP_DIR) if f.startswith("qoqnoos_backup_") and f.endswith(".zip")])
+        for f in fs[:-keep]:
+            try: os.remove(os.path.join(BACKUP_DIR, f))
+            except Exception: pass
+    except Exception: pass
+
+def make_backup_zip(prefix="qoqnoos_backup_", keep=5):
+    """بکاپ کامل: دیتابیس (با sqlite backup امن) + سشن‌های سلف + meta. مسیر فایل zip رو برمی‌گردونه"""
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    try: db.commit()
+    except Exception: pass
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    tmpdb = os.path.join(BACKUP_DIR, f"_tmp_{ts}.db")
+    src = sqlite3.connect(tmpdb)
+    try: db.backup(src)
+    finally: src.close()
+    path = os.path.join(BACKUP_DIR, f"{prefix}{ts}.zip")
+    n_sess = 0
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(tmpdb, "qoqnoos.db")
+        if os.path.isdir(SESSIONS_DIR):
+            for root, _, files in os.walk(SESSIONS_DIR):
+                for fn in files:
+                    full = os.path.join(root, fn)
+                    try: z.write(full, "sessions/" + os.path.relpath(full, SESSIONS_DIR).replace(os.sep, "/")); n_sess += 1
+                    except Exception as e: log.warning(f"bk sess {fn}: {e}")
+        z.writestr("meta.json", json.dumps({"version": VERSION, "time": time.time(), "sessions": n_sess}))
+    try: os.remove(tmpdb)
+    except Exception: pass
+    if prefix == "qoqnoos_backup_": _prune_backups(keep)
+    return path
+
+def _validate_db_file(path):
+    """(ok, پیام) — سالم بودن sqlite و وجود جدول‌های اصلی"""
+    try:
+        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            r = c.execute("PRAGMA integrity_check").fetchone()
+            if not r or r[0] != "ok": return False, "فایل دیتابیس خراب است (integrity_check)"
+            tabs = {x[0] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"users", "settings"} <= tabs: return False, "این فایل دیتابیس ققنوس نیست (جدول users/settings ندارد)"
+            n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            return True, f"{n} کاربر"
+        finally: c.close()
+    except Exception as e: return False, f"فایل خوانده نشد: {e}"
+
+async def restore_from_file(path):
+    """بازگردانی از فایل .db قدیمی یا zip جدید. (ok, پیام)"""
+    tmp = tempfile.mkdtemp(prefix="qoq_rs_")
+    try:
+        dbfile = path; sess_dir = None
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+                if any(n.startswith("/") or ".." in n.split("/") for n in names): return False, "فایل zip نامعتبر است"
+                z.extractall(tmp)
+            cand = [os.path.join(tmp, n) for n in names if n.endswith(".db") and not n.startswith("sessions/")]
+            if not cand: return False, "داخل zip فایل دیتابیس (.db) پیدا نشد"
+            dbfile = cand[0]
+            if os.path.isdir(os.path.join(tmp, "sessions")): sess_dir = os.path.join(tmp, "sessions")
+        ok, info = _validate_db_file(dbfile)
+        if not ok: return False, info
+        try: safety = make_backup_zip(prefix="pre_restore_")
+        except Exception as e: return False, f"ساخت بکاپ ایمنی ناموفق بود: {e}"
+        # سلف‌های فعال رو قطع می‌کنیم تا فایل سشن‌ها آزاد بشه
+        for uid in list(self_clients.keys()):
+            try: await disconnect_self(uid)
+            except Exception: pass
+        db.commit()
+        src = sqlite3.connect(dbfile)
+        try: src.backup(db)
+        finally: src.close()
+        ensure_schema()
+        if not one("SELECT 1 FROM users WHERE user_id=?", (ADMIN_ID,)):
+            dbq("INSERT INTO users (user_id,username,credits,is_admin,created_at) VALUES (?,?,?,?,?)", (ADMIN_ID, "admin", 999999999, 1, time.time()))
+        else: dbq("UPDATE users SET is_admin=1 WHERE user_id=?", (ADMIN_ID,))
+        ns = 0
+        if sess_dir:
+            os.makedirs(SESSIONS_DIR, exist_ok=True)
+            for root, _, files in os.walk(sess_dir):
+                for fn in files:
+                    full = os.path.join(root, fn); rel = os.path.relpath(full, sess_dir); dst = os.path.join(SESSIONS_DIR, rel)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(full, dst); ns += 1
+        try: await restore_sessions()
+        except Exception as e: log.error(f"restore sess: {e}")
+        return True, f"✅ بازگردانی انجام شد ({info}، {ns} فایل سشن).\nنسخهٔ ایمنی قبلی: {os.path.basename(safety)}"
+    except Exception as e:
+        log.error(f"restore: {e}", exc_info=True); log_err("restore", e)
+        return False, f"خطا در بازگردانی: {e}"
+    finally: shutil.rmtree(tmp, ignore_errors=True)
+
+async def send_backup(bot, auto=False):
+    path = make_backup_zip()
+    size = os.path.getsize(path)
+    cap = f"🗄 <b>بکاپ {'خودکار ' if auto else ''}ققنوس</b>\n📅 {fa_now()}\n📦 {size // 1024} کیلوبایت"
+    if size > 49 * 1024 * 1024:
+        tmpdb = path[:-4] + ".db"
+        with zipfile.ZipFile(path) as z, open(tmpdb, "wb") as f: f.write(z.read("qoqnoos.db"))
+        path = tmpdb; cap += "\n⚠️ حجم زیاد بود؛ فقط دیتابیس ارسال شد (سشن‌ها داخل پوشهٔ بکاپ سرور هستند)."
+    with open(path, "rb") as f: await bot.send_document(ADMIN_ID, f, caption=cap, parse_mode="HTML")
+    if path.endswith(".db") and "_tmp" not in path:
+        try: os.remove(path)
+        except Exception: pass
+
+def fa_now():
+    try: return datetime.now(_tehran_tz()).strftime("%Y/%m/%d %H:%M")
+    except Exception: return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+async def backup_task(app):
+    await asyncio.sleep(90)
+    while True:
+        try:
+            if get_setting("auto_backup") != "0":
+                hrs = max(1, get_int("backup_hours", 24)); last = float(get_setting("last_backup") or 0)
+                if time.time() - last >= hrs * 3600:
+                    await send_backup(app.bot, auto=True); set_setting("last_backup", time.time())
+        except Exception as e: log.error(f"backup_task: {e}"); log_err("backup", e)
+        await asyncio.sleep(600)
+
+# ============ حالت پولی: کیف پول تومانی، رسید، درگاه، خرید اشتراک ============
+PLAN_DAYS = (30, 90, 180)
+PLAN_DEFAULT_PRICE = {30: 150000, 90: 400000, 180: 700000}
+_FA_D = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+_EN_D = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٬,،", "01234567890123456789" + "   ")
+
+def paid_mode(): return get_setting("paid_mode") == "1"
+def fa(n): return str(n).translate(_FA_D)
+def fmt_toman(n):
+    try: n = int(n)
+    except Exception: n = 0
+    return f"{n:,}".replace(",", "٬").translate(_FA_D) + " تومان"
+def parse_amount(text):
+    """«۱۰۰٬۰۰۰» / «100,000» / «100000 تومان» → عدد؛ نامعتبر → None"""
+    t = (text or "").translate(_EN_D).replace(" ", "")
+    m = re.match(r"^(\d{1,12})(?:تومان|تومن|ت)?$", t)
+    return int(m.group(1)) if m else None
+
+def tw_get(uid):
+    r = one("SELECT bal FROM twallet WHERE user_id=?", (uid,)); return r[0] if r else 0
+def tw_add(uid, n, kind, meta=None):
+    dbq("INSERT OR IGNORE INTO twallet (user_id,bal) VALUES (?,0)", (uid,))
+    dbq("UPDATE twallet SET bal=bal+? WHERE user_id=?", (int(n), uid))
+    dbq("INSERT INTO wtx (user_id,kind,amount,meta,created_at) VALUES (?,?,?,?,?)", (uid, kind, int(n), json.dumps(meta or {}, ensure_ascii=False), time.time()))
+    return tw_get(uid)
+def tw_set(uid, v, by=0):
+    return tw_add(uid, int(v) - tw_get(uid), "admin_set", {"by": by})
+
+def plan_price(days): return get_int(f"pp_{days}", PLAN_DEFAULT_PRICE.get(days, 0))
+def pay_min(): return max(1000, get_int("pay_min", 10000))
+def pay_max(): return max(pay_min(), get_int("pay_max", 10000000))
+
+def code_percent(code):
+    """درصد تخفیف یک کد معتبر؛ نامعتبر → None"""
+    code = (code or "").strip()
+    if not code: return None
+    r = one("SELECT percent,max_uses,uses,expires_at FROM discount_codes WHERE code=?", (code,))
+    if not r or r[2] >= r[1] or (r[3] and r[3] < time.time()): return None
+    return int(r[0])
+
+async def buy_self(uid, days, code=None):
+    """خرید اشتراک سلف با کیف پول تومانی. (ok, mode|پیام، مبلغ نهایی)"""
+    if days not in PLAN_DAYS: return False, "پلن نامعتبر است.", 0
+    if not feat("feat_self_sale") and not is_admin(uid): return False, "فروش اشتراک موقتاً متوقف است.", 0
+    price = plan_price(days); pc = code_percent(code) if code else None
+    final = max(0, price - price * pc // 100) if pc else price
+    if tw_get(uid) < final: return False, "low", final
+    tw_add(uid, -final, "buy_self", {"days": days, "code": code or "", "pct": pc or 0})
+    dbq("INSERT INTO orders (user_id,kind,days,price,created_at) VALUES (?,?,?,?,?)", (uid, "self", days, final, time.time()))
+    if pc and code: dbq("UPDATE discount_codes SET uses=uses+1 WHERE code=?", (code,))
+    mode = await grant_self(uid, days * 1440, uid)
+    log_event(uid, "paid_self", {"days": days, "price": final})
+    try: await paid_referral_reward(uid)
+    except Exception as e: log.error(f"ref reward: {e}"); log_err("refreward", e)
+    notify_admin(f"💳 <b>خرید اشتراک</b>\n{user_label(uid)}\n📦 {fa(days)} روز | 💵 {fmt_toman(final)}", "notify_self")
+    return True, mode, final
+
+async def paid_referral_reward(uid):
+    """اگه کاربرِ دعوت‌شده اولین اشتراکش رو خرید، دعوت‌کننده N روز سلف رایگان می‌گیره"""
+    days = get_int("ref_paid_days", 2)
+    if days <= 0: return
+    r = one("SELECT referred_by FROM users WHERE user_id=?", (uid,))
+    if not r or not r[0] or r[0] == uid: return
+    if get_setting(f"refpaid_{uid}") == "1": return
+    set_setting(f"refpaid_{uid}", "1"); inviter = r[0]
+    await grant_self(inviter, days * 1440, 0)
+    log_event(inviter, "ref_paid_reward", {"from": uid, "days": days})
+    USER_Q.append((inviter, f"🎁 <b>پاداش دعوت</b>\n\nیکی از دعوت‌شدگان شما اشتراک سلف خرید.\n👻 <b>{fa(days)} روز</b> سلف رایگان به حساب شما افزوده شد."))
+
+def receipt_get(rid): return one("SELECT id,user_id,amount,kind,file_id,status,created_at,decided_by,note,authority,ref_id FROM receipts WHERE id=?", (rid,))
+
+def receipt_approve(rid, admin_id=0, amount=None):
+    """تأیید رسید/پرداخت: کیف پول شارژ می‌شه. فقط یک‌بار (status=pending). (ok, uid, amount)"""
+    r = receipt_get(rid)
+    if not r or r[5] != "pending": return False, 0, 0
+    amt = int(amount if amount is not None else r[2])
+    dbq("UPDATE receipts SET status='approved', decided_by=?, amount=? WHERE id=? AND status='pending'", (admin_id, amt, rid))
+    tw_add(r[1], amt, "charge_" + r[3], {"receipt": rid})
+    return True, r[1], amt
+
+def receipt_reject(rid, admin_id=0, note=""):
+    r = receipt_get(rid)
+    if not r or r[5] != "pending": return False, 0
+    dbq("UPDATE receipts SET status='rejected', decided_by=?, note=? WHERE id=? AND status='pending'", (admin_id, note[:200], rid))
+    return True, r[1]
+
+def create_receipt(uid, amount, kind, file_id="", authority=""):
+    c = dbq("INSERT INTO receipts (user_id,amount,kind,file_id,status,created_at,authority) VALUES (?,?,?,?,'pending',?,?)",
+            (uid, int(amount), kind, file_id, time.time(), authority))
+    return c.lastrowid
+
+def _gw_host(): return "sandbox.zarinpal.com" if get_setting("gw_sandbox") == "1" else "payment.zarinpal.com"
+
+async def gw_request(uid, amount):
+    """ایجاد لینک پرداخت (زرین‌پال v4). (ok, url|پیام, receipt_id)"""
+    mid = (get_setting("gw_merchant") or "").strip()
+    if httpx is None: return False, "کتابخانهٔ httpx نصب نیست.", 0
+    if not mid: return False, "درگاه هنوز توسط ادمین تنظیم نشده است.", 0
+    cb = (get_setting("gw_callback") or "").strip() or f"https://t.me/{BOT_USERNAME or 'telegram'}"
+    body = {"merchant_id": mid, "amount": int(amount) * 10, "callback_url": cb, "description": f"شارژ کیف پول ققنوس - کاربر {uid}"}
+    try:
+        async with httpx.AsyncClient(timeout=25) as c:
+            r = await c.post(f"https://{_gw_host()}/pg/v4/payment/request.json", json=body, headers={"Accept": "application/json"})
+        j = r.json(); d = j.get("data") or {}
+        if d.get("code") == 100 and d.get("authority"):
+            rid = create_receipt(uid, amount, "gateway", authority=d["authority"])
+            return True, f"https://{_gw_host()}/pg/StartPay/{d['authority']}", rid
+        errs = j.get("errors") or {}
+        log_err("gw_request", j); return False, f"درگاه خطا داد (کد {errs.get('code', d.get('code', '؟'))}).", 0
+    except Exception as e:
+        log_err("gw_request", e); return False, "ارتباط با درگاه برقرار نشد؛ کمی بعد دوباره تلاش کنید.", 0
+
+async def gw_verify(rid, uid):
+    """بررسی پرداخت. (status, پیام) — status: ok | already | unpaid | error"""
+    r = receipt_get(rid)
+    if not r or r[1] != uid or r[3] != "gateway": return "error", "تراکنش پیدا نشد."
+    if r[5] == "approved": return "already", "این پرداخت قبلاً تأیید و به کیف پول اضافه شده است."
+    if r[5] != "pending": return "error", "این تراکنش بسته شده است."
+    mid = (get_setting("gw_merchant") or "").strip()
+    if httpx is None or not mid: return "error", "درگاه در دسترس نیست."
+    try:
+        async with httpx.AsyncClient(timeout=25) as c:
+            res = await c.post(f"https://{_gw_host()}/pg/v4/payment/verify.json", json={"merchant_id": mid, "amount": int(r[2]) * 10, "authority": r[9]}, headers={"Accept": "application/json"})
+        j = res.json(); d = j.get("data") or {}
+        if d.get("code") in (100, 101):
+            dbq("UPDATE receipts SET ref_id=? WHERE id=?", (str(d.get("ref_id", "")), rid))
+            ok, _, amt = receipt_approve(rid, 0)
+            if ok:
+                notify_admin(f"💳 <b>پرداخت آنلاین موفق</b>\n{user_label(uid)}\n💵 {fmt_toman(amt)}", "notify_self")
+                return "ok", f"پرداخت تأیید شد و {fmt_toman(amt)} به کیف پول شما افزوده شد."
+            return "already", "این پرداخت قبلاً ثبت شده است."
+        return "unpaid", "پرداختی برای این تراکنش ثبت نشده است. اگر پرداخت کرده‌اید چند لحظه بعد دوباره بررسی کنید."
+    except Exception as e:
+        log_err("gw_verify", e); return "error", "بررسی پرداخت ناموفق بود؛ کمی بعد دوباره تلاش کنید."
+
+def sales_report():
+    now = time.time(); out = {}
+    for name, since in (("today", now - 86400), ("week", now - 7 * 86400), ("month", now - 30 * 86400), ("all", 0)):
+        r = one("SELECT COUNT(*),COALESCE(SUM(price),0) FROM orders WHERE created_at>?", (since,)); out[name] = (r[0], r[1])
+    ch = one("SELECT COUNT(*),COALESCE(SUM(amount),0) FROM receipts WHERE status='approved'")
+    out["charges"] = (ch[0], ch[1]); out["wallets"] = one("SELECT COALESCE(SUM(bal),0) FROM twallet")[0]
+    return out
+
+# ============ رقابت: کانال، تورنمنت، تیم، بازارچه، بمب گروهی، کارت پروفایل ============
+CHAN_Q = []
+
+def chan_id():
+    c = (get_setting("league_channel") or "").strip()
+    if not c: return None
+    if c.lstrip("-").isdigit(): return int(c)
+    return c if c.startswith("@") else "@" + c.lstrip("/").split("/")[-1]
+
+def chan_post(text):
+    """صف ارسال به کانال (اگه آیدی کانال از پنل ادمین تنظیم شده باشه)"""
+    if chan_id() and not paid_mode(): CHAN_Q.append(text)
+
+async def sched_task(app):
+    await asyncio.sleep(40)
+    while True:
+        try:
+            for mid, text in all_("SELECT id,text FROM sched_msgs WHERE done=0 AND send_at<=?", (time.time(),)):
+                dbq("UPDATE sched_msgs SET done=1 WHERE id=?", (mid,))
+                body = text if get_setting("bc_official") == "0" else f"🦅 <b>اطلاعیه رسمی | ققنوس</b>\n\n{text}\n\n— تیم ققنوس"
+                n = 0
+                for (uid,) in all_("SELECT user_id FROM users WHERE banned=0"):
+                    try: await app.bot.send_message(uid, body, parse_mode="HTML"); n += 1
+                    except Exception: pass
+                    if n % 20 == 19: await asyncio.sleep(1)
+                notify_admin(f"⏰ پیام زمان‌بندی‌شده #{mid} برای {n} نفر ارسال شد.")
+        except Exception as e: log.error(f"sched_task: {e}")
+        await asyncio.sleep(20)
+
+async def chan_task(app):
+    while True:
+        try:
+            while CHAN_Q:
+                t = CHAN_Q.pop(0); ch = chan_id()
+                if not ch: continue
+                try: await app.bot.send_message(ch, t[:4000], parse_mode="HTML", disable_web_page_preview=True)
+                except Exception as e: log.warning(f"chan_post: {e}"); log_err("channel", e)
+                await asyncio.sleep(1.5)
+        except Exception as e: log.error(f"chan_task: {e}")
+        await asyncio.sleep(3)
+
+def team_of(uid):
+    r = one("SELECT t.id,t.name,t.owner_id FROM team_members m JOIN teams t ON t.id=m.team_id WHERE m.user_id=?", (uid,)); return r
+
+def team_create(uid, name):
+    name = re.sub(r"\s+", " ", (name or "").strip())[:24]
+    if len(name) < 3: return False, "نام تیم باید حداقل ۳ حرف باشد."
+    if team_of(uid): return False, "شما عضو یک تیم هستید؛ ابتدا از آن خارج شوید."
+    if one("SELECT 1 FROM teams WHERE name=?", (name,)): return False, "این نام قبلاً استفاده شده است."
+    fee = get_int("team_create_fee", 0)
+    if fee and not spend_credits(uid, fee): return False, f"برای ساخت تیم {fee} سکه لازم است."
+    c = dbq("INSERT INTO teams (name,owner_id,created_at) VALUES (?,?,?)", (name, uid, time.time()))
+    dbq("INSERT INTO team_members (user_id,team_id,joined_at) VALUES (?,?,?)", (uid, c.lastrowid, time.time()))
+    return True, c.lastrowid
+
+def team_join(uid, tid):
+    if team_of(uid): return False, "شما عضو یک تیم هستید."
+    t = one("SELECT id,name FROM teams WHERE id=?", (tid,))
+    if not t: return False, "تیم پیدا نشد."
+    if one("SELECT COUNT(*) FROM team_members WHERE team_id=?", (tid,))[0] >= get_int("team_max_members", 10): return False, "ظرفیت تیم تکمیل است."
+    dbq("INSERT INTO team_members (user_id,team_id,joined_at) VALUES (?,?,?)", (uid, tid, time.time())); return True, t[1]
+
+def team_leave(uid):
+    t = team_of(uid)
+    if not t: return False, "شما عضو تیمی نیستید."
+    dbq("DELETE FROM team_members WHERE user_id=?", (uid,))
+    left = one("SELECT user_id FROM team_members WHERE team_id=? ORDER BY joined_at LIMIT 1", (t[0],))
+    if not left: dbq("DELETE FROM teams WHERE id=?", (t[0],))
+    elif t[2] == uid: dbq("UPDATE teams SET owner_id=? WHERE id=?", (left[0], t[0]))
+    return True, t[1]
+
+def team_top(n=10, col="week_points"):
+    col = col if col in ("points", "week_points") else "week_points"
+    return all_(f"SELECT id,name,{col},(SELECT COUNT(*) FROM team_members WHERE team_id=teams.id) FROM teams WHERE {col}>0 ORDER BY {col} DESC LIMIT ?", (n,))
+
+def team_add_win(uid):
+    try: dbq("UPDATE teams SET points=points+1, week_points=week_points+1 WHERE id=(SELECT team_id FROM team_members WHERE user_id=?)", (uid,))
+    except Exception as e: log.debug(f"team pts: {e}")
+
+# ---- تورنمنت حذفی
+def tn_current():
+    return one("SELECT id,status,fee,prize,size,round,starts_at FROM tourney WHERE status IN ('reg','run') ORDER BY id DESC LIMIT 1")
+
+def tn_players(tid): return [r[0] for r in all_("SELECT user_id FROM tourney_p WHERE tid=? ORDER BY rowid", (tid,))]
+
+def tn_create(fee, prize, size, starts_at=0):
+    if tn_current(): return None
+    size = size if size in (4, 8, 16, 32) else 8
+    c = dbq("INSERT INTO tourney (status,fee,prize,size,starts_at,created_at) VALUES ('reg',?,?,?,?,?)", (int(fee), int(prize), size, float(starts_at or 0), time.time()))
+    chan_post(f"🏟 <b>تورنمنت جدید | ققنوس</b>\n\n • ظرفیت: {fa(size)} نفر\n • ورودیه: {fa(fee)} سکه\n • جایزه: {fa(prize)} سکه + مجموع ورودیه‌ها\n\nبرای ثبت‌نام وارد ربات شوید: «🎮 بازی‌ها ← 🏟 تورنمنت»")
+    return c.lastrowid
+
+def tn_join(uid):
+    t = tn_current()
+    if not t or t[1] != "reg": return False, "ثبت‌نام تورنمنتی باز نیست."
+    if one("SELECT 1 FROM tourney_p WHERE tid=? AND user_id=?", (t[0], uid)): return False, "شما قبلاً ثبت‌نام کرده‌اید."
+    if len(tn_players(t[0])) >= t[4]: return False, "ظرفیت تکمیل است."
+    if not session_active(uid) and not is_admin(uid): return False, "فقط دارندگان سلف فعال می‌توانند شرکت کنند."
+    if t[2] and not spend_credits(uid, t[2]): return False, f"ورودیه {t[2]} سکه است و موجودی کافی نیست."
+    if t[2]: log_tx(uid, "tourney_fee", -t[2], {"tid": t[0]})
+    dbq("INSERT INTO tourney_p (tid,user_id,alive) VALUES (?,?,1)", (t[0], uid)); return True, t[0]
+
+def tn_leave(uid):
+    t = tn_current()
+    if not t or t[1] != "reg" or not one("SELECT 1 FROM tourney_p WHERE tid=? AND user_id=?", (t[0], uid)): return False
+    dbq("DELETE FROM tourney_p WHERE tid=? AND user_id=?", (t[0], uid))
+    if t[2]: add_credits(uid, t[2]); log_tx(uid, "tourney_refund", t[2], {"tid": t[0]})
+    return True
+
+def tn_cancel(tid):
+    t = one("SELECT fee,status FROM tourney WHERE id=?", (tid,))
+    if not t or t[1] not in ("reg", "run"): return False
+    for u in tn_players(tid):
+        if t[0]: add_credits(u, t[0]); log_tx(u, "tourney_refund", t[0], {"tid": tid})
+    dbq("UPDATE tourney SET status='cancelled' WHERE id=?", (tid,)); return True
+
+async def tn_run(bot, tid):
+    """قرعه‌کشی و برگزاری مرحله‌ها (هر بازی با تاس؛ تساوی تکرار می‌شود)"""
+    t = one("SELECT id,status,fee,prize,size FROM tourney WHERE id=?", (tid,))
+    if not t or t[1] != "reg": return
+    pl = tn_players(tid)
+    if len(pl) < 2: tn_cancel(tid); chan_post("🏟 تورنمنت به‌علت کمبود شرکت‌کننده لغو شد و ورودیه‌ها برگشت."); return
+    dbq("UPDATE tourney SET status='run' WHERE id=?", (tid,))
+    pool = t[3] + t[2] * len(pl); alive = pl[:]; random.shuffle(alive); rnd = 0
+    async def dm(u, txt):
+        try: await bot.send_message(u, txt, parse_mode="HTML")
+        except Exception: pass
+    while len(alive) > 1:
+        rnd += 1; nxt = []; lines = []
+        if len(alive) % 2: bye = alive.pop(); nxt.append(bye); lines.append(f" • {user_label(bye)}: بدون حریف (صعود)")
+        for i in range(0, len(alive), 2):
+            a, b = alive[i], alive[i + 1]
+            while True:
+                ra, rb = random.randint(1, 6), random.randint(1, 6)
+                if ra != rb: break
+            w, l = (a, b) if ra > rb else (b, a); nxt.append(w); dbq("UPDATE tourney_p SET alive=0 WHERE tid=? AND user_id=?", (tid, l))
+            lines.append(f" • {user_label(a)} 🎲{ra}  ⚔️  🎲{rb} {user_label(b)} ← برنده: <b>{user_label(w)}</b>")
+            await dm(w, f"🏟 در مرحلهٔ {fa(rnd)} تورنمنت پیروز شدید ✅"); await dm(l, f"🏟 در مرحلهٔ {fa(rnd)} تورنمنت حذف شدید.")
+        alive = nxt; dbq("UPDATE tourney SET round=? WHERE id=?", (rnd, tid))
+        chan_post(f"🏟 <b>تورنمنت | مرحلهٔ {fa(rnd)}</b>\n\n" + "\n".join(lines)); await asyncio.sleep(2)
+    champ = alive[0]; add_credits(champ, pool); log_tx(champ, "tourney_prize", pool, {"tid": tid}); lg_update(champ, get_int("trophy_win", 25) * 2, True)
+    dbq("UPDATE tourney SET status='done' WHERE id=?", (tid,))
+    await dm(champ, f"🏆 <b>قهرمان تورنمنت شدید!</b>\n💰 {fa(pool)} سکه به حساب شما افزوده شد.")
+    chan_post(f"🏆 <b>قهرمان تورنمنت | ققنوس</b>\n\n 🥇 {user_label(champ)}\n 💰 جایزه: {fa(pool)} سکه\n 👥 شرکت‌کنندگان: {fa(len(pl))}")
+
+async def tn_task(app):
+    await asyncio.sleep(30)
+    while True:
+        try:
+            if not paid_mode():
+                t = tn_current()
+                if t and t[1] == "reg":
+                    full = len(tn_players(t[0])) >= t[4]
+                    if full or (t[6] and time.time() >= t[6]): await tn_run(app.bot, t[0])
+        except Exception as e: log.error(f"tn_task: {e}"); log_err("tourney", e)
+        await asyncio.sleep(20)
+
+# ---- بازارچهٔ روز سلف
+def bz_remaining_days(uid):
+    s = get_session(uid)
+    return (s[4] - time.time()) / 86400 if (s and s[2] and s[4] and s[4] > time.time()) else 0
+
+def bz_list(uid, days, price):
+    if days < 1 or days > 90: return False, "تعداد روز باید بین ۱ تا ۹۰ باشد."
+    lo, hi = get_int("bazaar_min_price", 1), get_int("bazaar_max_price", 1000000)
+    if price < lo or price > hi: return False, f"قیمت باید بین {lo} و {hi} سکه باشد."
+    if bz_remaining_days(uid) < days + 1: return False, "برای فروش باید دست‌کم یک روز بیشتر از مقدار فروش، اشتراک باقی بماند."
+    if one("SELECT COUNT(*) FROM bazaar WHERE seller_id=? AND status='open'", (uid,))[0] >= 3: return False, "حداکثر ۳ آگهی باز می‌توانید داشته باشید."
+    dbq("UPDATE self_sessions SET expires_at=expires_at-? WHERE user_id=?", (days * 86400, uid))
+    c = dbq("INSERT INTO bazaar (seller_id,kind,qty,price,status,created_at) VALUES (?,?,?,?,'open',?)", (uid, "selfday", days, price, time.time()))
+    return True, c.lastrowid
+
+async def bz_cancel(uid, bid):
+    r = one("SELECT seller_id,qty,status FROM bazaar WHERE id=?", (bid,))
+    if not r or r[0] != uid or r[2] != "open": return False
+    dbq("UPDATE bazaar SET status='cancelled' WHERE id=?", (bid,))
+    if session_active(uid): dbq("UPDATE self_sessions SET expires_at=expires_at+? WHERE user_id=?", (r[1] * 86400, uid))
+    else: await grant_self(uid, r[1] * 1440, 0)
+    return True
+
+async def bz_buy(buyer, bid):
+    r = one("SELECT seller_id,qty,price,status FROM bazaar WHERE id=?", (bid,))
+    if not r or r[3] != "open": return False, "این آگهی دیگر فعال نیست."
+    if r[0] == buyer: return False, "نمی‌توانید آگهی خودتان را بخرید."
+    if not spend_credits(buyer, r[2]): return False, f"موجودی کافی نیست ({r[2]} سکه)."
+    dbq("UPDATE bazaar SET status='sold', buyer_id=? WHERE id=? AND status='open'", (buyer, bid))
+    fee = r[2] * max(0, min(50, get_int("bazaar_fee_pct", 5))) // 100
+    add_credits(r[0], r[2] - fee); log_tx(r[0], "bazaar_sale", r[2] - fee, {"id": bid}); log_tx(buyer, "bazaar_buy", -r[2], {"id": bid})
+    await grant_self(buyer, r[1] * 1440, 0)
+    USER_Q.append((r[0], f"🛒 <b>آگهی شما فروخته شد</b>\n • {fa(r[1])} روز سلف\n • دریافتی: {fa(r[2] - fee)} سکه (کارمزد {fa(fee)})"))
+    return True, f"{r[1]} روز سلف به حساب شما افزوده شد."
+
+# ---- بمب گروهی
+BOMB = {}
+
+async def bomb_game(bot, chat_id):
+    g = BOMB.get(chat_id)
+    try:
+        await asyncio.sleep(get_int("gbomb_lobby_sec", 30))
+        pl = dict(g["players"]); fee = get_int("gbomb_fee", 10)
+        if len(pl) < 3:
+            for u in pl:
+                if fee: add_credits(u, fee)
+            await bot.send_message(chat_id, "💣 بازیکن کافی نبود (حداقل ۳ نفر). بازی لغو شد و ورودیه‌ها برگشت."); return
+        pot = fee * len(pl); g["st"] = "run"
+        await bot.send_message(chat_id, f"💣 <b>بمب گروهی شروع شد!</b> {fa(len(pl))} بازیکن\nکسی که بمب دستش است باید روی پیام یکی از بازیکنان ریپلای کند و بنویسد «ققنوس پاس».", parse_mode="HTML")
+        alive = list(pl)
+        while len(alive) > 1:
+            g["holder"] = random.choice(alive); g["alive"] = alive
+            fuse = random.randint(get_int("gbomb_fuse_min", 15), get_int("gbomb_fuse_max", 35))
+            await bot.send_message(chat_id, f"💣 بمب دست <a href=\"tg://user?id={g['holder']}\">{html.escape(pl[g['holder']])}</a> است!", parse_mode="HTML")
+            await asyncio.sleep(fuse)
+            h = g["holder"]; alive.remove(h)
+            await bot.send_message(chat_id, f"💥 بمب منفجر شد! <b>{html.escape(pl[h])}</b> حذف شد. ({fa(len(alive))} نفر باقی‌مانده)", parse_mode="HTML")
+        w = alive[0]; prize = pot - pot * max(0, min(50, get_int("gbomb_fee_pct", 10))) // 100 if fee else get_int("gbomb_prize", 0)
+        if prize: add_credits(w, prize); log_tx(w, "gbomb_win", prize, {"chat": chat_id})
+        lg_update(w, 5, True)
+        await bot.send_message(chat_id, f"🏆 برندهٔ بمب گروهی: <a href=\"tg://user?id={w}\">{html.escape(pl[w])}</a>" + (f"\n💰 جایزه: {fa(prize)} سکه" if prize else ""), parse_mode="HTML")
+    except Exception as e: log.error(f"bomb: {e}"); log_err("bomb", e)
+    finally: BOMB.pop(chat_id, None)
+
+async def group_bomb_cmd(bot, m, u, chat_id, head, tgt=None):
+    """هندل «ققنوس بمب» و «ققنوس پاس». خروجی: متن پاسخ یا None"""
+    uid = u.id; g = BOMB.get(chat_id)
+    if head == "بمب":
+        if not get_user(uid): return f"⚠️ ابتدا ربات را در پیوی استارت کنید: @{BOT_USERNAME}"
+        if not feat("feat_games"): return None
+        fee = get_int("gbomb_fee", 10)
+        if g and g["st"] == "lobby":
+            if uid in g["players"]: return "ℹ️ شما قبلاً وارد شده‌اید."
+            if len(g["players"]) >= 12: return "ℹ️ ظرفیت بازی تکمیل است."
+            if fee and not spend_credits(uid, fee): return f"💸 ورودیه {fee} سکه است و موجودی کافی نیست."
+            g["players"][uid] = u.first_name or str(uid); return f"✅ {html.escape(u.first_name or '')} وارد شد. ({fa(len(g['players']))} نفر)"
+        if g: return "ℹ️ یک بازی در حال اجراست."
+        if fee and not spend_credits(uid, fee): return f"💸 ورودیه {fee} سکه است و موجودی کافی نیست."
+        BOMB[chat_id] = {"st": "lobby", "players": {uid: u.first_name or str(uid)}, "holder": 0}
+        asyncio.create_task(bomb_game(bot, chat_id))
+        return f"💣 <b>بمب گروهی</b>\nورودیه: {fa(fee)} سکه | زمان ثبت‌نام: {fa(get_int('gbomb_lobby_sec', 30))} ثانیه\nبرای ورود بنویسید: «ققنوس بمب»"
+    if head == "پاس":
+        if not g or g["st"] != "run" or g.get("holder") != uid: return None
+        if not tgt or tgt == uid or tgt not in g.get("alive", []): return "⚠️ روی پیام یکی از بازیکنان زنده ریپلای کنید."
+        g["holder"] = tgt; return f"💣 بمب به <a href=\"tg://user?id={tgt}\">{html.escape(g['players'].get(tgt, ''))}</a> پاس داده شد!"
+    return None
+
+# ---- کارت پروفایل
+def profile_text(uid):
+    u = get_user(uid); lg = lg_get(uid); st = one("SELECT wins,losses,total_bet FROM user_stats WHERE user_id=?", (uid,)) or (0, 0, 0); tm_ = team_of(uid)
+    return (f"🦅 <b>کارت پروفایل | ققنوس</b>\n\n👤 حساب\n • نام: {html.escape((u[2] if u else '') or '-')}\n • رتبه: {lg_rank(lg[0])}\n\n"
+            f"🏆 لیگ\n • جام: {fa(lg[0])}\n • برد/باخت: {fa(lg[1])}/{fa(lg[2])}\n • بردهای هفته: {fa(lg[3])}\n\n"
+            f"💰 دارایی\n • موجودی: {fa(u[3] if u else 0)} سکه\n\n🛡 تیم: {html.escape(tm_[1]) if tm_ else 'بدون تیم'}")
+
+def profile_card_png(uid):
+    """کارت تصویری با Pillow؛ اگه Pillow یا فونت فارسی نبود None برمی‌گردونه"""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except Exception: return None
+    fp = next((p for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/system/fonts/Roboto-Bold.ttf", "/system/fonts/DroidSans-Bold.ttf") if os.path.exists(p)), None)
+    if not fp: return None
+    try:
+        u = get_user(uid); lg = lg_get(uid); im = Image.new("RGB", (800, 420), (24, 24, 38)); d = ImageDraw.Draw(im)
+        f1 = ImageFont.truetype(fp, 44); f2 = ImageFont.truetype(fp, 30)
+        d.rectangle([0, 0, 800, 12], fill=(255, 140, 0))
+        d.text((40, 40), "Qoqnoos Phoenix", font=f1, fill=(255, 190, 60))
+        d.text((40, 120), f"ID: {uid}", font=f2, fill=(230, 230, 230)); d.text((40, 170), f"Trophies: {lg[0]}", font=f2, fill=(230, 230, 230))
+        d.text((40, 220), f"Wins/Losses: {lg[1]}/{lg[2]}", font=f2, fill=(230, 230, 230)); d.text((40, 270), f"Coins: {u[3] if u else 0}", font=f2, fill=(230, 230, 230))
+        d.text((40, 320), f"Week wins: {lg[3]}", font=f2, fill=(230, 230, 230))
+        bio = io.BytesIO(); bio.name = "card.png"; im.save(bio, "PNG"); bio.seek(0); return bio
+    except Exception as e: log.warning(f"card: {e}"); return None
+
 # ============ MAIN ============
 async def post_init(app):
     global BOT_USERNAME
@@ -1531,7 +2196,7 @@ async def post_init(app):
         for (gid,) in all_("SELECT gid FROM duel_escrow"): duel_escrow_refund(gid)
     except Exception as e: log.error(f"escrow: {e}")
     log.info(f"bot @{BOT_USERNAME} | brain={ai_brain.count_triggers()} triggers")
-    for fn in (task_sched, expiry_checker, ai_billing, clock_task, panel_notifier, admin_notifier, league_task, reminder_task):
+    for fn in (task_sched, expiry_checker, ai_billing, clock_task, panel_notifier, admin_notifier, league_task, reminder_task, backup_task, chan_task, tn_task, sched_task):
         asyncio.create_task(fn(app))
     try: await restore_sessions()
     except Exception as e: log.error(f"restore: {e}")
@@ -1561,6 +2226,7 @@ def lg_get(uid):
 
 def lg_update(uid, dtrophy, win):
     lg_get(uid)
+    if win: team_add_win(uid)
     dbq("UPDATE league SET trophies=MAX(0,trophies+?), wins=wins+?, losses=losses+?, week_wins=week_wins+? WHERE user_id=?",
         (dtrophy, 1 if win else 0, 0 if win else 1, 1 if win else 0, uid))
 
@@ -1644,7 +2310,17 @@ async def league_task(app):
             for (gid,) in all_("SELECT gid FROM duel_escrow WHERE ts<?", (time.time() - 40 * 60,)):
                 if duel_escrow_refund(gid): log.info(f"duel {gid} refunded (timeout)")
             tz = _tehran_tz(); d = datetime.now(tz); wk = f"{d.isocalendar()[0]}-W{d.isocalendar()[1]:02d}"; mo = f"{d.year}-{d.month:02d}"
-            if get_setting("lg_week") and get_setting("lg_week") != wk and feat("feat_league"):
+            if get_setting("lg_week") and get_setting("lg_week") != wk and feat("feat_league") and not paid_mode():
+                tops = lg_top("week_wins", 10); ttop = team_top(3)
+                if get_setting("chan_week_post") != "0" and (tops or ttop):
+                    chan_post("🏆 <b>نتایج هفتگی لیگ | ققنوس</b>\n\n" + "\n".join(f" {['🥇','🥈','🥉'][i] if i < 3 else '▫️'} {user_label(u_)} — {fa(w_)} برد" for i, (u_, w_) in enumerate(tops)) +
+                              ("\n\n🛡 <b>تیم‌های برتر</b>\n" + "\n".join(f" • {html.escape(n_)} — {fa(p_)} امتیاز" for _, n_, p_, _c in ttop) if ttop else ""))
+                for i, (tid_, _n, _p, _c) in enumerate(ttop, 1):
+                    c_ = get_int(f"prize_team_{i}", 0)
+                    if c_:
+                        for (mu,) in all_("SELECT user_id FROM team_members WHERE team_id=?", (tid_,)):
+                            add_credits(mu, c_); log_tx(mu, "team_prize", c_, {"rank": i}); USER_Q.append((mu, f"🛡 <b>جایزهٔ تیمی هفته</b>\nتیم شما رتبهٔ {fa(i)} شد؛ {fa(c_)} سکه به حساب شما افزوده شد."))
+                dbq("UPDATE teams SET week_points=0")
                 for i, (uid, w) in enumerate(lg_top("week_wins", 3), 1):
                     c = get_int(f"prize_week_{i}", 0)
                     if c:
@@ -1670,7 +2346,9 @@ async def league_task(app):
 # ============ گروه گزارشات، ضدحذف، یادآور ============
 REPORT_KINDS = [("silence", "🔇 سکوت"), ("relation", "⚔️ دشمن/دوست/رفیق"), ("deleted", "🗑 پیام حذف‌شده"), ("pvlock", "🔒 قفل پی‌وی"),
                 ("badword", "🚫 کلمه‌ی نامناسب"), ("assistant", "🤖 دستیار"), ("newpv", "💬 پی‌وی جدید"), ("game", "🎰 شرط/انتقال/دوئل"),
-                ("expiry", "⏰ انقضای سلف"), ("error", "⚠️ خطاها"), ("lock", "🛡 قفل گروه"), ("remind", "🔔 یادآور و زمان‌بندی")]
+                ("expiry", "⏰ انقضای سلف"), ("error", "⚠️ خطاها"), ("lock", "🛡 قفل گروه"), ("remind", "🔔 یادآور و زمان‌بندی"),
+                ("edited", "✏️ ویرایش پیام‌ها"), ("mention", "📌 منشن‌ها و ریپلای‌ها"), ("member", "👥 ورود/خروج اعضا"), ("cmdlog", "🧾 دستورهای اجراشده"), ("newpost", "📣 پست جدید کانال‌ها")]
+RP_DEFAULT_OFF = {"edited", "mention", "member", "cmdlog", "newpost"}
 RK = dict(REPORT_KINDS)
 MSG_CACHE = {}
 
@@ -1691,7 +2369,7 @@ def report_group(owner):
 async def report(owner, kind, text):
     try:
         gid, topics = report_group(owner)
-        if not gid or not sw(owner, "rp_" + kind, 1): return
+        if not gid or not sw(owner, "rp_" + kind, 0 if kind in RP_DEFAULT_OFF else 1): return
         c = self_clients.get(owner)
         if not c or not c.is_connected(): return
         kw = {"parse_mode": "html", "link_preview": False}
@@ -1710,7 +2388,7 @@ async def reminder_task(app):
     while True:
         try:
             now = time.time()
-            for rid, owner, chat, text, ts, kind in all_("SELECT id,owner,chat,text,ts,kind FROM reminders WHERE ts<=?", (now,)):
+            for rid, owner, chat, text, ts, kind, rep_s in all_("SELECT id,owner,chat,text,ts,kind,COALESCE(rep,0) FROM reminders WHERE ts<=?", (now,)):
                 c = self_clients.get(owner)
                 ok = False
                 try:
@@ -1722,7 +2400,11 @@ async def reminder_task(app):
                             foot = get_setting(f"sfoot_{owner}") if get_setting(f"sfoot_on_{owner}") == "1" else ""
                             await c.send_message(chat, ((m.raw_text or "") + (f"\n\n{foot}" if foot else "")), file=m.media, formatting_entities=m.entities if not foot else None); ok = True
                 except Exception as e: log.warning(f"reminder {rid}: {e}")
-                if ok or now - ts > 900:
+                if rep_s and rep_s > 0 and (ok or now - ts > 900):
+                    nt = ts + rep_s
+                    while nt <= now: nt += rep_s
+                    dbq("UPDATE reminders SET ts=? WHERE id=?", (nt, rid))
+                elif ok or now - ts > 900:
                     dbq("DELETE FROM reminders WHERE id=?", (rid,))
                     if ok: await report(owner, "remind", f"✅ ارسال شد ({kind}) #{rid}")
         except Exception as e: log.error(f"reminders: {e}")
@@ -1753,8 +2435,40 @@ def make_extra_handlers(owner):
         try:
             if owner in self_paused: return
             await selfcmds2.chat_action_lock(event, owner)
+            if (event.user_joined or event.user_left or event.user_added) and not event.is_private and sw(owner, "rp_member", 0):
+                try: title = getattr(await event.get_chat(), "title", "") or ""
+                except Exception: title = ""
+                uids = event.user_ids or ([event.user_id] if event.user_id else [])
+                await report(owner, "member", f"{'➕ ورود' if (event.user_joined or event.user_added) else '➖ خروج'}: {', '.join('<code>%s</code>' % u for u in uids[:5])}\n💬 {html.escape(title[:40])}")
         except Exception as e: log.warning(f"action: {e}")
-    return on_deleted, on_action
+
+    async def on_edited(event):
+        try:
+            if owner in self_paused or event.out or not event.is_private or not sw(owner, "rp_edited", 0): return
+            sid = event.sender_id
+            if not sid or sid == owner: return
+            old = MSG_CACHE.get(owner, {}).get(("pv", event.id))
+            await report(owner, "edited", f"👤 <code>{sid}</code> پیام خود را ویرایش کرد.\n" + (f"قبل: {html.escape(old[2][:300])}\n" if old and old[2] else "") + f"بعد: {html.escape((event.raw_text or '')[:500])}")
+        except Exception as e: log.debug(f"edited: {e}")
+
+    async def on_extra_in(event):
+        try:
+            if owner in self_paused or event.out: return
+            if event.is_channel and not event.is_group:
+                if sw(owner, "rp_newpost", 0):
+                    t = getattr(await event.get_chat(), "title", "") or ""
+                    await report(owner, "newpost", f"📣 {html.escape(t[:40])}\n{html.escape((event.raw_text or '📎 رسانه')[:200])}")
+                return
+            if event.is_private or not sw(owner, "rp_mention", 0): return
+            hit = bool(event.mentioned)
+            if not hit and event.is_reply:
+                try: rp = await event.get_reply_message(); hit = bool(rp and rp.sender_id == owner)
+                except Exception: pass
+            if hit:
+                t = getattr(await event.get_chat(), "title", "") or ""
+                await report(owner, "mention", f"👤 <code>{event.sender_id}</code> در «{html.escape(t[:40])}»:\n{html.escape((event.raw_text or '📎')[:400])}")
+        except Exception as e: log.debug(f"extra_in: {e}")
+    return on_deleted, on_action, on_edited, on_extra_in
 
 FRIEND100 = ['سلام دوست مهربونم ❤️', 'وقتت بخیر عزیزدلم 🌸', 'قربونت برم که یادم کردی 🥰', 'تو همیشه توی قلب منی 💖', 'خوشحالم که دوست توئم 🤗', 'دلم برات تنگ شده بود 💌', 'تو بهترین دوست دنیایی 🌍', 'وجودت برام یه نعمته ✨', 'هر وقت بخوای هستم، فقط بگو 🤝', 'چقدر خوبه که تو رو دارم 🌷', 'تو رو با هیچ\u200cکس عوض نمی\u200cکنم 💎', 'ایشالا همیشه شاد و سلامت باشی 🍀', 'با تو بودن حالمو خوب می\u200cکنه ☀️', 'عزیزم فدات بشم 😍', 'تو دوست واقعی منی 🫶', 'دستت درد نکنه که هستی 🙏', 'خیلی دوستت دارم رفیق مهربون ❤️\u200d🔥', 'دنیا بدون تو قشنگ نیست 🌈', 'لبخندت قشنگ\u200cترین چیز دنیاست 😊', 'هر جا باشی، دلم باهاته 💫', 'همیشه برات بهترین\u200cها رو آرزو می\u200cکنم 🌟', 'تو مایه\u200cی آرامش منی 🕊', 'قدر دوستیمون رو خیلی می\u200cدونم 🤲', 'جونم برات بگه 💕', 'خوشا به حال من که تو رو دارم 🍀', 'تو همون آدمی که همیشه روش حساب می\u200cکنم 💪', 'روزت پر از شادی عزیزم 🌞', 'چه خوب که هستی 🌹', 'نازنینم، حالت چطوره؟ 🌸', 'ممنون که همیشه کنارمی 💞', 'تو آدم خاصی هستی 🎀', 'دوستی با تو بهترین اتفاق زندگیمه 🎁', 'هر چی بخوای در خدمتم 🫡', 'مواظب خودت باش عزیزم 🛡', 'ایشالا هر چی دلت می\u200cخواد بشه 🤞', 'خدا حفظت کنه برام 🤍', 'چقدر دلنشینی 🥹', 'با تو همه چیز قشنگ\u200cتره 🎨', 'دوست خوبم، بیا حرف بزنیم ☕', 'همیشه صدات رو دوست دارم 🎶', 'قلبم برات می\u200cتپه 💓', 'یه دنیا ممنون که هستی 🌏', 'تو منبع انرژی منی ⚡', 'تو رو خدا زیاد خودتو اذیت نکن 🌿', 'یادت باشه بهت افتخار می\u200cکنم 🏅', 'تو از همه عزیزتری 👑', 'جای تو توی دلم همیشه خاصه 🏡', 'بیا که دلم برات یه ذره شده 🥺', 'خوبی دوست قشنگم؟ 🌼', 'هر وقت دلت گرفت، من هستم 🤗', 'تو بهترینی، باور کن 🥇', 'تو رو دوست دارم نه به خاطر چیزی، فقط چون خودتی ❤️', 'خیلی دلنشینی، دم\u200cگرم 🔥', 'ایشالا همیشه خندون باشی 😄', 'دعای خیرم همیشه پشتته 🤲', 'تو واقعاً بی\u200cنظیری ✨', 'همیشه یادتم، همیشه 🧿', 'با تو حرف زدن حالمو عوض می\u200cکنه 🌤', 'بدون تو چی کار می\u200cکردم؟ 😅', 'تو فرشته\u200cی منی 👼', 'دم تو گرم که همیشه هستی 🔥', 'دلخوشی منی 🧡', 'وجودت غنیمته 💰', 'به دوستیمون افتخار می\u200cکنم 🎖', 'این دوستی تا ابد 🔗', 'تو نور زندگی منی 🕯', 'همین\u200cجوری عالی بمون ✌️', 'حالت خوب باشه که حال منم خوب می\u200cشه 🌻', 'چشمت روشن، هر چی بگی 🎯', 'خیلی خوش قلبی 💚', 'هر وقت لازم داشتی بگو، دریغ نمی\u200cکنم 🤝', 'زندگیت پر از موفقیت 🚀', 'به یادتم عزیز 💭', 'همه\u200cی دعاهام برای توئه 🕊', 'برات یه دنیا آرزوی خوب دارم 🎈', 'تو لایق بهترین\u200cهایی 🏆', 'دلم می\u200cخواد همیشه شاد ببینمت 🎉', 'امروز چطور گذشت عزیز دلم؟ 🌙', 'تو خیلی باارزشی 💎', 'همیشه خوشحال می\u200cشم صدات رو بشنوم 📞', 'بابت همه\u200cچیز ممنونم 🌺', 'تو همون دوستیه که همه آرزوشو دارن 🌠', 'نگران نباش، با هم درستش می\u200cکنیم 🛠', 'چقدر خوبه که هم\u200cصحبتم تویی 💬', 'بهت اعتماد کامل دارم 🔐', 'هر وقت دلتنگی، یه پیام بده 📩', 'تو جزئی از خانواده\u200cی منی 🏠', 'با تو خاطره\u200cهام قشنگ\u200cترن 📸', 'لحظه\u200cهایی که با تو می\u200cگذره ارزشمنده ⏳', 'تو خیلی مهربونی 🍯', 'دوستت دارم تا ابد ♾', 'تو رو خدا مراقب خودت باش 🙏', 'مثل همیشه عالی\u200cای 🌟', 'همیشه روی لبخندت حساب می\u200cکنم 😁', 'تو یه دوست نابی 🍃', 'برات دعا می\u200cکنم هر روز 🕌', 'شاد باشی و سلامت 🌷', 'عشقی تو 😘', 'ماه منی 🌕', 'دنیای من با تو قشنگ\u200cتره 🌎']
 
@@ -1788,6 +2502,8 @@ def main():
     app.add_handler(CallbackQueryHandler(ui.cb_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ui.handle_msg))
     app.add_handler(MessageHandler(filters.COMMAND, ui.handle_msg))
+    app.add_handler(MessageHandler(filters.Document.ALL, ui.handle_doc))
+    app.add_handler(MessageHandler(filters.PHOTO, ui.handle_photo))
     app.add_error_handler(ui.error_handler)
     log.info("🦅 Qoqnoos v3 starting...")
     app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True, bootstrap_retries=-1)
@@ -1837,23 +2553,16 @@ LABELS = {
 
 DEFAULTS = {
     "start": (
-        "🦅 <b>ققنوس سلف</b>\n━━━━━━━━━━━━━━━\n"
-        "{name} گرامی، خوش آمدید.\n\n"
-        "<b>امکانات مجموعه:</b>\n"
-        "▫️ <b>سلف:</b> اتصال حساب تلگرام و اجرای خودکار قابلیت‌ها (ساعت زنده، سکوت، پاسخ خودکار، ضد فحش، قفل پی‌وی و ...)\n"
-        "▫️ <b>بازی و شرطبندی</b> با سکه‌ی حساب\n"
-        "▫️ <b>هدیه‌ی روزانه</b> و پاداش دعوت دوستان\n"
-        "▫️ <b>دستیار هوشمند</b> فارسی\n"
-        "▫️ ابزارهای کاربردی: ترجمه، آب‌وهوا، ماشین‌حساب، تقویم و ...\n\n"
-        "💰 موجودی: <b>{coins}</b> سکه  |  🏷 رتبه: {title}\n"
-        "🆔 شناسه‌ی کاربری: <code>{id}</code>\n"
-        "━━━━━━━━━━━━━━━\nلطفاً یکی از گزینه‌های زیر را انتخاب نمایید:"),
+        "🦅 <b>ققنوس سلف | خوش آمدید</b>\n\n"
+        "👤 حساب\n • نام: {name}\n • شناسه: <code>{id}</code>\n\n"
+        "💰 دارایی\n • موجودی: <b>{coins}</b> سکه\n • رتبه: {title}\n\n"
+        "✨ امکانات\n • سلف: اجرای خودکار قابلیت‌ها روی حساب شما\n • هدیه روزانه و پاداش دعوت دوستان\n • دستیار هوشمند و ابزارهای کاربردی\n\n"
+        "لطفاً یکی از گزینه‌های زیر را انتخاب نمایید."),
     "main": (
-        "🦅 <b>پنل کاربری</b>\n━━━━━━━━━━━━━━━\n"
-        "کاربر گرامی {name}\n"
-        "👤 سطح دسترسی: {role}\n💰 موجودی: <b>{coins}</b> سکه\n🏷 رتبه: {title}\n"
-        "👻 وضعیت سلف: {self_state}\n🆔 <code>{id}</code>\n━━━━━━━━━━━━━━━\n"
-        "لطفاً بخش موردنظر را انتخاب نمایید:"),
+        "🦅 <b>پنل کاربری | ققنوس</b>\n\n"
+        "👤 حساب\n • نام: {name}\n • سطح دسترسی: {role}\n • شناسه: <code>{id}</code>\n\n"
+        "💰 دارایی\n • موجودی: <b>{coins}</b> سکه\n • رتبه: {title}\n\n"
+        "👻 سلف: {self_state}"),
     "buy": (
         "🛒 <b>خرید اشتراک سلف</b>\n━━━━━━━━━━━━━━━\n"
         "💵 هزینه‌ی فعال‌سازی: <b>{price_activate}</b> سکه\n"
@@ -1886,7 +2595,7 @@ DEFAULTS = {
 }
 
 
-TONE_NAMES = {"formal": "🎩 رسمی", "normal": "🙂 معمولی", "funny": "😜 شوخ‌طبع"}
+TONE_NAMES = {"formal": "🎩 رسمی", "normal": "🙂 معمولی", "funny": "😜 شوخ‌طبع", "pirate": "🏴‍☠️ دزد دریایی","wizard": "🧙 جادوگر","business": "💼 کارآفرین","military": "🥷 نظامی","kind": "🌸 مهربان","robot": "🤖 ربات خشک","sport": "🎙 گزارشگر ورزشی","street": "🗣 رفاقتی"}
 tone_getter = lambda: "formal"       # توسط qoqnoos.py وصل می‌شه
 LABELS.update({"bet_win": "نتیجه‌ی شرط: برد", "bet_lose": "نتیجه‌ی شرط: باخت", "bet_tie": "نتیجه‌ی شرط: مساوی",
                "bet_low": "موجودی کم برای شرط", "transfer_low": "موجودی کم برای انتقال"})
@@ -1926,12 +2635,46 @@ TONE_SETS = {
     },
 }
 
+LABELS.update({"pay_wallet": "پولی: صفحهٔ کیف پول", "pay_plans": "پولی: لیست پلن‌ها", "pay_card": "پولی: اطلاعات کارت به کارت",
+               "pay_rcpt_sent": "پولی: رسید ارسال شد", "pay_rcpt_ok": "پولی: رسید تأیید شد", "pay_rcpt_no": "پولی: رسید رد شد",
+               "pay_buy_ok": "پولی: خرید موفق", "pay_buy_low": "پولی: موجودی کم", "pay_ref": "پولی: صفحهٔ رفرال", "pay_start": "پولی: پیام خوش‌آمد"})
+VARS.update({"pay_wallet": "{bal} {self_state}", "pay_plans": "{bal} {p30} {p90} {p180}", "pay_card": "{amount} {card_name} {card_number}",
+             "pay_rcpt_sent": "{id}", "pay_rcpt_ok": "{amount} {bal}", "pay_rcpt_no": "{id} {note}", "pay_buy_ok": "{days} {price} {bal} {next}",
+             "pay_buy_low": "{need} {bal}", "pay_ref": "{link} {count} {days}", "pay_start": "{name} {bal} {self_state}"})
+DEFAULTS.update({
+    "pay_wallet": "🦅 <b>کیف پول | ققنوس</b>\n\n💰 دارایی\n • موجودی: <b>{bal}</b>\n\n👻 اشتراک سلف: {self_state}",
+    "pay_plans": "🦅 <b>خرید اشتراک سلف | ققنوس</b>\n\n💰 دارایی\n • موجودی شما: <b>{bal}</b>\n\n📦 پلن‌ها\n • ۳۰ روزه: {p30}\n • ۹۰ روزه: {p90}\n • ۱۸۰ روزه: {p180}\n\nیکی از پلن‌ها را انتخاب کنید.",
+    "pay_card": "🦅 <b>پرداخت کارت به کارت | ققنوس</b>\n\n💳 مشخصات کارت\n • به نام: <b>{card_name}</b>\n • شماره کارت: <code>{card_number}</code>\n\n💵 مبلغ قابل پرداخت: <b>{amount}</b>\n\nپس از واریز، «ارسال رسید» را بزنید و تصویر رسید را بفرستید.",
+    "pay_rcpt_sent": "✅ رسید شما با شمارهٔ <b>{id}</b> ثبت و برای بررسی ارسال شد. پس از تأیید، موجودی کیف پول شما افزایش می‌یابد و به شما اطلاع داده می‌شود.",
+    "pay_rcpt_ok": "✅ <b>پرداخت تأیید شد</b>\n\n • مبلغ افزوده‌شده: {amount}\n • موجودی جدید: {bal}",
+    "pay_rcpt_no": "❌ <b>رسید شما تأیید نشد</b>\n\n • شمارهٔ رسید: {id}\n • توضیح: {note}\n\nدر صورت اشتباه بودن، با پشتیبانی در تماس باشید.",
+    "pay_buy_ok": "🦅 <b>خرید موفق | ققنوس</b>\n\n📦 اشتراک\n • مدت: {days} روز\n • مبلغ: {price}\n\n💰 دارایی\n • موجودی باقی‌مانده: {bal}\n\n{next}",
+    "pay_buy_low": "💸 موجودی کیف پول کافی نیست.\n • مبلغ مورد نیاز: <b>{need}</b>\n • موجودی شما: <b>{bal}</b>\n\nابتدا کیف پول را شارژ کنید.",
+    "pay_ref": "🦅 <b>دعوت دوستان | ققنوس</b>\n\n🔗 لینک اختصاصی شما\n<code>{link}</code>\n\n🎁 پاداش\n • اگر فرد دعوت‌شده اشتراک سلف خریداری کند، <b>{days} روز</b> سلف رایگان به شما اضافه می‌شود.\n\n👥 دعوت‌شده‌ها: <b>{count}</b>",
+    "pay_start": "🦅 <b>ققنوس سلف</b>\n\nسلام {name}، خوش آمدید.\n\n💰 موجودی: {bal}\n👻 اشتراک سلف: {self_state}",
+})
+
+LABELS.update({'cmd_silence_added': 'فرمان: سکوت انجام شد', 'cmd_silence_already': 'فرمان: سکوت از قبل بود', 'cmd_silence_removed': 'فرمان: لغو سکوت', 'cmd_silence_none': 'فرمان: لغو سکوت (نبود)', 'cmd_enemy_added': 'فرمان: دشمن افزوده شد', 'cmd_enemy_already': 'فرمان: دشمن از قبل بود', 'cmd_enemy_removed': 'فرمان: دشمن حذف شد', 'cmd_enemy_none': 'فرمان: دشمن نبود', 'cmd_friend_added': 'فرمان: دوست افزوده شد', 'cmd_friend_already': 'فرمان: دوست از قبل بود', 'cmd_friend_removed': 'فرمان: دوست حذف شد', 'cmd_friend_none': 'فرمان: دوست نبود', 'cmd_rafigh_added': 'فرمان: رفیق افزوده شد', 'cmd_rafigh_already': 'فرمان: رفیق از قبل بود', 'cmd_rafigh_removed': 'فرمان: رفیق حذف شد', 'cmd_rafigh_none': 'فرمان: رفیق نبود', 'cmd_error': 'فرمان: خطای کلی'})
+VARS.update({'cmd_silence_added': '{user}', 'cmd_silence_already': '{user}', 'cmd_silence_removed': '{user}', 'cmd_silence_none': '{user}', 'cmd_enemy_added': '{user}', 'cmd_enemy_already': '{user}', 'cmd_enemy_removed': '{user}', 'cmd_enemy_none': '{user}', 'cmd_friend_added': '{user}', 'cmd_friend_already': '{user}', 'cmd_friend_removed': '{user}', 'cmd_friend_none': '{user}', 'cmd_rafigh_added': '{user}', 'cmd_rafigh_already': '{user}', 'cmd_rafigh_removed': '{user}', 'cmd_rafigh_none': '{user}'})
+DEFAULTS.update({'cmd_silence_added': '🔇 {user} در حالت سکوت قرار گرفت.', 'cmd_silence_already': 'ℹ️ {user} در حال حاضر در حالت سکوت می\u200cباشد.', 'cmd_silence_removed': '🔊 سکوت {user} لغو شد.', 'cmd_silence_none': 'ℹ️ {user} در فهرست سکوت قرار ندارد.', 'cmd_enemy_added': '⚔️ {user} به فهرست دشمنان افزوده شد.', 'cmd_enemy_already': 'ℹ️ {user} از پیش در فهرست دشمنان قرار دارد.', 'cmd_enemy_removed': '✅ {user} از فهرست دشمنان حذف شد.', 'cmd_enemy_none': 'ℹ️ {user} در فهرست دشمنان قرار ندارد.', 'cmd_friend_added': '💛 {user} به فهرست دوستان افزوده شد.', 'cmd_friend_already': 'ℹ️ {user} از پیش در فهرست دوستان قرار دارد.', 'cmd_friend_removed': '✅ {user} از فهرست دوستان حذف شد.', 'cmd_friend_none': 'ℹ️ {user} در فهرست دوستان قرار ندارد.', 'cmd_rafigh_added': '🤝 {user} به فهرست رفیق\u200cها افزوده شد.', 'cmd_rafigh_already': 'ℹ️ {user} از پیش در فهرست رفیق\u200cها قرار دارد.', 'cmd_rafigh_removed': '✅ {user} از فهرست رفیق\u200cها حذف شد.', 'cmd_rafigh_none': 'ℹ️ {user} در فهرست رفیق\u200cها قرار ندارد.', 'cmd_error': '⚠️ دستور به\u200cدرستی اجرا نشد. {usage}'})
+TONE_SETS.update({'pirate': {'bet_win': '🏴\u200d☠️ غنیمت به دست آمد! {delta} سکه به گنجینه\u200cات اضافه شد.', 'bet_lose': '🌊 کشتی\u200cات موج خورد! {delta} سکه به دریا رفت.', 'bet_tie': '⚓ دریا آرام بود؛ نه برد، نه باخت.', 'bet_low': '🪙 ناخدا، گنجینه\u200cات خالی است! فقط {bal} سکه داری.', 'transfer_low': '🏴\u200d☠️ کیسه\u200cات سبک است ناخدا!\nنیاز: <b>{need}</b> | داری: <b>{bal}</b>', 'start': '🏴\u200d☠️ <b>ققنوس سلف</b>\n\nبه کشتی ما خوش آمدی {name}!\n💰 گنجینه: {coins} سکه | {title}', 'main': '🏴\u200d☠️ <b>عرشهٔ فرماندهی</b>\n\n{name} | {role}\n💰 گنجینه: {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 کشتی در دست تعمیر است؛ کمی بعد برگرد ناخدا.', 'banned': '🚫 از کشتی اخراج شدی! اگر ناحق است به پشتیبانی بگو.', 'support': '📩 <b>پشتیبانی</b>\nپیام\u200cات را در بطری بگذار؛ به\u200cزودی پاسخ می\u200cدهیم.'}, 'wizard': {'bet_win': '🧙 طلسم کار کرد! {delta} سکه به کیسه\u200cات آمد. ✨', 'bet_lose': '🌑 طلسم برگشت! {delta} سکه ناپدید شد.', 'bet_tie': '🔮 ستاره\u200cها ساکت ماندند؛ چیزی تغییر نکرد.', 'bet_low': '🔮 ذخیرهٔ جادویی\u200cات کم است: {bal} سکه.', 'transfer_low': '🧙 افسون انتقال ناقص ماند.\nنیاز: <b>{need}</b> | داری: <b>{bal}</b>', 'start': '🧙 <b>ققنوس سلف</b> ✨\n\nسلام {name}، به برج جادو خوش آمدی.\n💰 {coins} سکه | {title}', 'main': '🧙 <b>اتاق طلسم\u200cها</b> ✨\n\n{name} | {role}\n💰 {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 جادوگران مشغول بازسازی برج\u200cاند؛ بعداً بیا.', 'banned': '🚫 طلسم مسدودی روی تو خورده. اگر اشتباه است با پشتیبانی بگو.', 'support': '📩 <b>پشتیبانی</b>\nدرخواستت را بنویس؛ جادوگران جواب می\u200cدهند.'}, 'business': {'bet_win': '📈 سود: {delta} سکه به سرمایه\u200cات اضافه شد.', 'bet_lose': '📉 زیان: {delta} سکه از سرمایه کسر شد.', 'bet_tie': '⚖️ سر به سر؛ سرمایه تغییری نکرد.', 'bet_low': '💼 سرمایه کافی نیست. موجودی: {bal} سکه.', 'transfer_low': '💼 انتقال انجام نشد؛ سرمایه ناکافی.\nنیاز: <b>{need}</b> | موجودی: <b>{bal}</b>', 'start': '💼 <b>ققنوس سلف</b>\n\n{name}، خوش آمدی. وقت ساختن است.\n💰 سرمایه: {coins} سکه | {title}', 'main': '💼 <b>داشبورد</b>\n\n{name} | {role}\n💰 سرمایه: {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 سیستم در حال بهینه\u200cسازی است؛ کمی بعد برگردید.', 'banned': '🚫 دسترسی شما مسدود شد. برای بررسی با پشتیبانی تماس بگیرید.', 'support': '📩 <b>پشتیبانی</b>\nدرخواست خود را ثبت کنید؛ سریع پیگیری می\u200cکنیم.'}, 'military': {'bet_win': '🎖 مأموریت موفق! {delta} سکه غنیمت شد.', 'bet_lose': '💥 مأموریت ناموفق! {delta} سکه از دست رفت.', 'bet_tie': '🪖 وضعیت بدون تغییر؛ ادامه بدهید.', 'bet_low': '⚠️ ذخیرهٔ مهمات کافی نیست: {bal} سکه.', 'transfer_low': '⚠️ انتقال رد شد.\nنیاز: <b>{need}</b> | موجودی: <b>{bal}</b>', 'start': '🥷 <b>ققنوس سلف</b>\n\nسرباز {name}، به پایگاه خوش آمدید.\n💰 {coins} سکه | {title}', 'main': '🥷 <b>مرکز فرماندهی</b>\n\n{name} | {role}\n💰 {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 پایگاه در حال تعمیر است؛ منتظر دستور بمانید.', 'banned': '🚫 دسترسی شما قطع شد. اعتراض را به پشتیبانی گزارش دهید.', 'support': '📩 <b>پشتیبانی</b>\nگزارش خود را کوتاه و دقیق بفرستید.'}, 'kind': {'bet_win': '🌸 تبریک! {delta} سکه به حسابت اضافه شد 💕', 'bet_lose': '🌧 ناراحت نباش؛ {delta} سکه کم شد، دفعهٔ بعد بهتر می\u200cشود 💛', 'bet_tie': '🤍 مساوی شد؛ چیزی عوض نشد.', 'bet_low': '💛 عزیزم موجودی\u200cات کافی نیست؛ {bal} سکه داری.', 'transfer_low': '💛 انتقال انجام نشد، موجودی کافی نیست.\nنیاز: <b>{need}</b> | داری: <b>{bal}</b>', 'start': '🌸 <b>ققنوس سلف</b>\n\nسلام {name} عزیز، خوش آمدی 💕\n💰 {coins} سکه | {title}', 'main': '🌸 <b>پنل شما</b>\n\n{name} عزیز | {role}\n💰 {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 کمی استراحت می\u200cکنیم؛ زود برمی\u200cگردیم 💛', 'banned': '🚫 متأسفانه دسترسی\u200cات بسته شده. اگر اشتباه است با پشتیبانی صحبت کن 🙏', 'support': '📩 <b>پشتیبانی</b>\nهر چه در دلت هست بنویس؛ با کمال میل کمک می\u200cکنیم 💕'}, 'robot': {'bet_win': 'نتیجه: برد. تغییر موجودی: {delta}.', 'bet_lose': 'نتیجه: باخت. تغییر موجودی: {delta}.', 'bet_tie': 'نتیجه: مساوی. تغییر موجودی: ۰.', 'bet_low': 'خطا: موجودی ناکافی. موجودی: {bal}.', 'transfer_low': 'خطا: انتقال رد شد. نیاز: {need}، موجودی: {bal}.', 'start': '🤖 <b>ققنوس سلف</b>\n\nکاربر: {name}\nموجودی: {coins}\nسطح: {title}', 'main': '🤖 <b>منوی اصلی</b>\n\nکاربر: {name}\nنقش: {role}\nموجودی: {coins}\nسطح: {title}\nسلف: {self_state}', 'maintenance': 'سیستم در حالت تعمیر است. بعداً تلاش کنید.', 'banned': 'دسترسی کاربر مسدود است.', 'support': '📩 <b>پشتیبانی</b>\nپیام را وارد کنید.'}, 'sport': {'bet_win': '🎙 گـــل! {delta} سکه به حساب شما واریز شد، چه برگشتی!', 'bet_lose': '🎙 دروازه باز شد! {delta} سکه از دست رفت.', 'bet_tie': '🎙 بازی مساوی تمام شد؛ بدون تغییر.', 'bet_low': '🎙 بازیکن بی\u200cانرژی! فقط {bal} سکه در حساب داری.', 'transfer_low': '🎙 پاس ناقص بود! نیاز: <b>{need}</b> | موجودی: <b>{bal}</b>', 'start': '🎙 <b>ققنوس سلف</b>\n\nسلام {name}، به استادیوم خوش آمدید!\n💰 {coins} سکه | {title}', 'main': '🎙 <b>گزارش زنده</b>\n\n{name} | {role}\n💰 {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 بازی به\u200cخاطر تعمیر چمن متوقف شده؛ کمی بعد ادامه می\u200cدهیم.', 'banned': '🚫 کارت قرمز! دسترسی شما بسته شد.', 'support': '📩 <b>پشتیبانی</b>\nپیام خود را برای کادر فنی بفرستید.'}, 'street': {'bet_win': '🔥 دمت گرم! {delta} سکه رفت تو جیبت.', 'bet_lose': '😅 این دفعه نشد؛ {delta} سکه پرید.', 'bet_tie': '🤝 مساوی شد رفیق، چیزی عوض نشد.', 'bet_low': '🙈 رفیق موجودیت کمه؛ فقط {bal} سکه داری.', 'transfer_low': '🙈 نشد رفیق، موجودی کافی نیست.\nنیاز: <b>{need}</b> | داری: <b>{bal}</b>', 'start': '🗣 <b>ققنوس سلف</b>\n\nسلام {name} جان، خوش اومدی رفیق 😎\n💰 {coins} سکه | {title}', 'main': '🗣 <b>پنل خودمونی</b>\n\n{name} جان | {role}\n💰 {coins} سکه | {title}\n👻 سلف: {self_state}', 'maintenance': '🛠 یه کم داریم درستش می\u200cکنیم، چند دقیقه دیگه بیا رفیق.', 'banned': '🚫 دسترسی\u200cات بسته شده رفیق. اگه اشتباهه به پشتیبانی بگو.', 'support': '📩 <b>پشتیبانی</b>\nبنویس چی شده، زود جواب می\u200cدیم.'}})
+
+
+import contextvars
+cur_uid = contextvars.ContextVar("cur_uid", default=0)
+
 
 def tone_of(key: str) -> str:
     t = ""
     try: t = getter(f"tmo_{key}")
     except Exception: pass
     if t in TONE_NAMES: return t
+    try:
+        u = cur_uid.get()
+        if u:
+            t = getter(f"utone_{u}")
+            if t in TONE_NAMES: return t
+    except Exception: pass
     try: t = tone_getter()
     except Exception: t = "formal"
     return t if t in TONE_NAMES else "formal"
@@ -2552,13 +3295,49 @@ IMPL = {
 _CAT = None
 
 
+REMOVED_CMDS = {"حمله", "فحش بده", "فحش کشش کن", "فحش رگباری", "ناموسی"}
+EXTRA_DESC = {
+    "توپ جادویی": "توپ جادویی؛ پاسخ بله/خیر", "گردونه": "گردونهٔ شانس", "کارت": "کشیدن یک کارت تصادفی", "شیر یا خط": "پرتاب سکه",
+    "حدس": "بازی حدس عدد", "سرگرمی": "فهرست بازی‌ها و سرگرمی‌ها", "رمز": "ساخت رمز عبور قوی", "قدرت رمز": "سنجش قدرت یک رمز",
+    "گاوصندوق تنظیم": "تنظیم گذرواژهٔ گاوصندوق (رمزنگاری‌شده)", "ذخیره رمز": "ذخیرهٔ رمز در گاوصندوق", "نمایش رمز": "نمایش رمز ذخیره‌شده",
+    "لیست رمزها": "فهرست نام رمزهای ذخیره‌شده", "حذف رمز": "حذف یک رمز", "یادآور": "یادآور زمان‌دار", "تایمر": "تایمر",
+    "زمانبندی": "ارسال متن در ساعت مشخص", "شمارش معکوس": "شمارش معکوس تا یک تاریخ", "لیست یادآورها": "فهرست یادآورها", "حذف یادآور": "حذف یادآور",
+    "تبدیل تاریخ": "تبدیل تاریخ شمسی/میلادی", "سن": "محاسبهٔ سن از تاریخ تولد", "درصد": "محاسبهٔ درصد", "تبدیل واحد": "تبدیل واحدها",
+    "انتخاب": "انتخاب تصادفی از چند گزینه", "رندوم": "عدد تصادفی", "استخراج لینک": "استخراج لینک‌های یک پیام", "شمارش کلمه": "شمارش کلمات و حروف",
+    "معکوس": "معکوس‌کردن متن", "بزرگ": "تبدیل به حروف بزرگ", "کوچک": "تبدیل به حروف کوچک", "ip": "اطلاعات یک آی‌پی", "dns": "جستجوی DNS دامنه",
+    "وضعیت سایت": "بررسی آنلاین‌بودن یک سایت", "آمار چت": "آمار پیام‌های چت", "فعال ترین ها": "فعال‌ترین اعضای چت", "لیست ادمین ها": "فهرست ادمین‌های گروه",
+    "نظرسنجی": "ساخت نظرسنجی", "گروه گزارشات": "ساخت/اتصال گروه گزارشات", "گزارشات اینجا": "ثبت همین چت به‌عنوان مقصد گزارش", "گزارشات": "روشن/خاموش گزارش‌ها",
+    "ضدحذف": "ذخیرهٔ پیام‌های حذف‌شده", "چالش": "دوئل سکه‌ای با کاربر دیگر", "لیگ": "وضعیت لیگ", "ماموریت": "ماموریت‌های روزانه", "جدول": "جدول رده‌بندی",
+    "فراموش": "پاک‌کردن حافظهٔ یادگیری", "امضا": "امضای خودکار زیر پیام‌ها", "کد": "ارسال متن به‌صورت کد", "چت های مرده": "فهرست چت‌های بی‌فعالیت",
+    "یادداشت": "دفترچه یادداشت", "بررسی لینک": "بررسی ظاهری امنیت یک لینک", "کوتاه": "کوتاه‌کردن لینک", "خلاصه": "خلاصهٔ پیام‌های اخیر چت با هوش مصنوعی",
+    "یادآوری تکرار": "یادآور دوره‌ای (قبض/اشتراک)", "تشخیص لحن": "تشخیص لحن یک پیام",
+}
+PAID_HIDDEN_CMDS = {"چالش", "لیگ", "ماموریت", "جدول", "شرطبندی", "گردونه", "حدس"}
+
+
 def catalog():
+    """فهرست دستورها: بدون موارد حذف‌شده، بدون «به‌زودی»‌ها، و با دستورهای افزوده‌ی خارج از فایل JSON"""
     global _CAT
     if _CAT is None:
-        try:
-            _CAT = json.loads(_DATA["commands.json"])
+        try: raw = json.loads(_DATA["commands.json"])
         except Exception as e:
-            log.warning(f"commands.json: {e}"); _CAT = []
+            log.warning(f"commands.json: {e}"); raw = []
+        m2 = sys.modules.get("selfcmds2"); covered = set(); out = []
+        for c in raw:
+            if "تبچی" in c["name"]: continue
+            cmds = [k for k in c["cmds"] if k["name"] not in REMOVED_CMDS and "تبچی" not in k["name"] and is_impl(k["name"])]
+            if m2:
+                for k in cmds:
+                    f = m2.CMDS.get(m2.nz(k["name"]))
+                    if f: covered.add(f)
+            if cmds: out.append({**c, "cmds": cmds})
+        if m2:
+            seen = set(); extra = []
+            for al, f in m2.CMDS.items():
+                if f in covered or f in seen: continue
+                seen.add(f); extra.append({"name": al, "desc": EXTRA_DESC.get(al, (f.__doc__ or "").strip().split("\n")[0][:60] or "دستور سلف"), "ex": "." + al})
+            if extra: out.append({"name": "🧩 سایر دستورها", "cmds": extra})
+        _CAT = out
     return _CAT
 
 
@@ -2598,7 +3377,16 @@ def _words(key, default):
     return ws or [default]
 
 
+def _social_msg(cmd, tgt, had):
+    cat = {"سکوت": "silence", "حذف_سکوت": "silence", "دشمن": "enemy", "حذف_دشمن": "enemy", "دوست": "friend", "حذف_دوست": "friend", "رفیق": "rafigh", "حذف_رفیق": "rafigh"}[cmd]
+    adding = not cmd.startswith("حذف")
+    k = f"cmd_{cat}_" + (("already" if had else "added") if adding else ("removed" if had else "none"))
+    return texts.render(k, user=f'<a href="tg://user?id={tgt}">کاربر</a>')
+
+
 async def social(event, owner, cmd, tgt, ent=None):
+    cat0 = {"سکوت": "silence", "حذف_سکوت": "silence", "دشمن": "enemy", "حذف_دشمن": "enemy", "دوست": "friend", "حذف_دوست": "friend", "رفیق": "rafigh", "حذف_رفیق": "rafigh"}[cmd]
+    had = has_reply(owner, tgt, cat0)
     key = {"سکوت": "silence_added", "حذف_سکوت": "silence_removed", "دشمن": "enemy_added", "حذف_دشمن": "enemy_removed", "دوست": "friend_added",
            "حذف_دوست": "friend_removed", "رفیق": "rafigh_added", "حذف_رفیق": "rafigh_removed"}[cmd]
     chat = ""
@@ -2606,7 +3394,7 @@ async def social(event, owner, cmd, tgt, ent=None):
         if not event.is_private: chat = getattr(await event.get_chat(), "title", "") or ""
     except Exception: pass
     if cmd == "سکوت":
-        add_reply(owner, tgt, "silence", ["_"])
+        if not had: add_reply(owner, tgt, "silence", ["_"])
         if not event.is_private:                       # در گروه اگه دسترسی داشته باشی خودِ کاربر هم محدود می‌شه
             try: await event.client.edit_permissions(event.chat_id, tgt, send_messages=False)
             except Exception: pass
@@ -2619,9 +3407,8 @@ async def social(event, owner, cmd, tgt, ent=None):
         cat = {"دشمن": "enemy", "دوست": "friend", "رفیق": "rafigh"}[cmd]; del_reply(owner, tgt, cat); add_reply(owner, tgt, cat, ["@global"])
     else:
         del_reply(owner, tgt, {"حذف_دشمن": "enemy", "حذف_دوست": "friend", "حذف_رفیق": "rafigh"}[cmd])
-    v = sys.modules["selfcmds2"].uvars(tgt, ent, chat)
-    await event.reply(fancy(key, **v))
     log_event(owner, "self_social", {"cmd": cmd, "target": tgt})
+    await event.reply(_social_msg(cmd, tgt, had))
 
 
 async def open_inline(event, query, delete=True):
@@ -2938,7 +3725,8 @@ async def extra(event, owner, cmd, parts):
 # ----------------------------------------------------------------- رفتارهای خودکار
 async def style_outgoing(event, owner):
     p = get_prefs(owner)
-    if not (p["emoji_prefix"] or p["quote_mode"] or p["bold_mode"] or p["msg_font"] != "normal"): return
+    sig = get_setting(f"sig_{owner}") if sw(owner, "signature", 0) else ""
+    if not (p["emoji_prefix"] or p["quote_mode"] or p["bold_mode"] or p["msg_font"] != "normal" or sig): return
     m = event.message
     if not m or m.media or m.fwd_from or m.via_bot_id or m.entities or not m.raw_text or len(m.raw_text) > 3500: return
     txt = m.raw_text
@@ -2956,6 +3744,7 @@ async def style_outgoing(event, owner):
                 await event.edit(pre + html.escape("".join(units[:i])) + "▌", parse_mode="html"); await asyncio.sleep(0.65)
         except Exception as e: log.debug(f"typing fx: {e}")
     if p["bold_mode"]: out = f"<b>{out}</b>"
+    if sig: out += f"\n\n{html.escape(sig)}"
     if p["quote_mode"]:
         try: await event.edit(f"<blockquote>{out}</blockquote>", parse_mode="html"); return
         except Exception: pass
@@ -3065,6 +3854,9 @@ async def err(ev, text):
 async def run(ev, owner, key, args):
     try:
         await CMDS[key](ev, owner, args)
+        if getattr(ev, "_used", True) is False:          # دستور فقط فایل/رسانه فرستاده؛ پیام دستور پاک می‌شه
+            try: await ev.delete()
+            except Exception: pass
     except Exception as e:
         log.warning(f"cmd2 {key}: {type(e).__name__}: {e}")
         try: await err(ev, esc(f"{type(e).__name__}: {e}")[:300])
@@ -4350,6 +5142,30 @@ async def c_report_group(ev, owner, a):
     except Exception: pass
 
 
+@reg("گزارشات اینجا", "گروه گزارشات اینجا", "ثبت گزارشات", "گزارش اینجا")
+async def c_report_here(ev, owner, a):
+    """هر گروه/چت موجود را به‌عنوان مقصد گزارش‌ها ثبت می‌کند (بدون ساخت گروه جدید)"""
+    if ev.is_private: await say(ev, "ℹ️ این دستور را داخل «گروه» بنویسید (نه پی‌وی)."); return
+    cl = ev.client; cid = ev.chat_id; topics = {}
+    try: chat = await ev.get_chat()
+    except Exception: chat = None
+    if chat is not None and getattr(chat, "forum", False) and not (a and nz(a[0]) in ("ساده", "بدون تاپیک")):
+        for k, lab in C.REPORT_KINDS:
+            try:
+                rr = await cl(C.tlf.channels.CreateForumTopicRequest(channel=chat, title=lab, random_id=random.randrange(1 << 62)))
+                for u in getattr(rr, "updates", []):
+                    m = getattr(u, "message", None)
+                    if m is not None and getattr(m, "id", None): topics[k] = m.id; break
+                await asyncio.sleep(0.6)
+            except Exception as e:
+                C.log.warning(f"topic {k}: {e}"); break
+    C.dbq("INSERT OR REPLACE INTO report_groups VALUES (?,?,?)", (owner, cid, json.dumps(topics)))
+    note = f"با {len(topics)} تاپیک جدا" if topics else "(همه‌ی گزارش‌ها در همین گروه، بدون تاپیک)"
+    await say(ev, f"✅ این گروه به‌عنوان <b>گروه گزارشات</b> ثبت شد {note}.\nمدیریت هر نوع گزارش: <code>.گزارشات</code>")
+    try: await cl.send_message(cid, "✅ <b>گروه گزارشات فعال شد.</b>", parse_mode="html", reply_to=topics.get("error"))
+    except Exception: pass
+
+
 @reg("گزارشات", "گزارش")
 async def c_reports(ev, owner, a):
     gid, topics = C.report_group(owner)
@@ -4360,7 +5176,7 @@ async def c_reports(ev, owner, a):
         if key and nz(a[1]) in ("روشن", "خاموش", "on", "off"):
             on = nz(a[1]) in ("روشن", "on")
             for k in ([k for k, _ in C.REPORT_KINDS] if key == "ALL" else [key]): C.set_switch(owner, "rp_" + k, 1 if on else 0)
-    L = [f"{'🟢' if C.sw(owner, 'rp_' + k, 1) else '🔴'} {l} <code>{k}</code>" for k, l in C.REPORT_KINDS]
+    L = [f"{'🟢' if C.sw(owner, 'rp_' + k, 0 if k in C.RP_DEFAULT_OFF else 1) else '🔴'} {l} <code>{k}</code>" for k, l in C.REPORT_KINDS]
     await say(ev, "📋 <b>گزارشات</b>\n━━━━━━━━━━━━━━━\n" + "\n".join(L) + "\n\nمثال: <code>.گزارشات game خاموش</code> یا <code>.گزارشات همه روشن</code>")
 
 
@@ -4425,14 +5241,21 @@ def id_age(uid):
         if a <= uid <= b: y = ya + (yb - ya) * (uid - a) / (b - a); break
     now = time.localtime(); cur = now.tm_year + now.tm_yday / 366
     d = max(0, cur - y); yrs = int(d); mo = int((d - yrs) * 12)
-    return f"حدود {fa(yrs)} سال و {fa(mo)} ماه (تخمینی)" if yrs else f"حدود {fa(max(mo, 1))} ماه (تخمینی)"
+    return f"حدود {fa(yrs)} سال و {fa(mo)} ماه (برآورد تقریبی)" if yrs else f"حدود {fa(max(mo, 1))} ماه (برآورد تقریبی)"
+
+
+def shamsi_dt(dt):
+    try:
+        jy, jm, jd = g2j(dt.year, dt.month, dt.day)
+        return fa(f"{jy}/{jm:02d}/{jd:02d}  {dt.hour:02d}:{dt.minute:02d}")
+    except Exception: return dt.strftime("%Y/%m/%d  %H:%M")
 
 
 def _seen(st):
     n = type(st).__name__
     if n == "UserStatusOnline": return "🟢 آنلاین"
     if n == "UserStatusOffline":
-        try: return "🕐 " + st.was_online.astimezone(C.ZoneInfo("Asia/Tehran")).strftime("%Y/%m/%d  %H:%M")
+        try: return "🕐 " + shamsi_dt(st.was_online.astimezone(C.ZoneInfo("Asia/Tehran")))
         except Exception: return "🕐 آفلاین"
     return {"UserStatusRecently": "🟡 اخیراً", "UserStatusLastWeek": "🟠 هفته‌ی اخیر", "UserStatusLastMonth": "🔴 ماه اخیر"}.get(n, "🔒 مخفی")
 
@@ -4443,13 +5266,14 @@ def _yn(v): return "✅" if v else "❌"
 @reg("id", "ایدی", "آیدی", "whois")
 async def c_id(ev, owner, a):
     cl = ev.client; ent = None
+    full_mode = any(x in ("کامل", "full") for x in a); a = [x for x in a if x not in ("کامل", "full", "ساده")]
     if ev.reply_to_msg_id:
         rp = await ev.get_reply_message(); ent = await rp.get_sender() if rp else None
-    elif a and a[0] not in ("من", "ساده"):
+    elif a and a[0] != "من":
         x = dg(a[0]); ent = await cl.get_entity(int(x) if x.lstrip("-").isdigit() else x)
     elif a and a[0] == "من": ent = await cl.get_me()
     if ent is None: ent = await ev.get_chat()
-    simple = bool(a and a[-1] == "ساده"); cn = type(ent).__name__
+    simple = False; cn = type(ent).__name__
     if cn == "User":
         nm = " ".join(x for x in (ent.first_name, ent.last_name) if x) or "-"
         un = [u.username for u in (getattr(ent, "usernames", None) or []) if getattr(u, "active", True)] or ([ent.username] if ent.username else [])
@@ -4458,6 +5282,19 @@ async def c_id(ev, owner, a):
         full = await cl(C.GetFullUserRequest(ent)); fu = full.full_user; u = full.users[0]
         try: photos = (await cl.get_profile_photos(ent, limit=1)).total
         except Exception: photos = "?"
+        if not full_mode:
+            badges = [t for t, c in (("🏷 پریمیوم", getattr(u, "premium", False)), ("✅ تأییدشده", u.verified), ("🤝 مخاطب دوطرفه", u.mutual_contact), ("🤖 ربات", u.bot)) if c]
+            rel = [t for t, c in (("دشمن ⚔️", "enemy"), ("دوست 💛", "friend"), ("رفیق 🤝", "rafigh"), ("سکوت 🔇", "silence")) if has_reply(owner, ent.id, c)]
+            ru = get_user(ent.id)
+            L = [f"🦅 <b>{esc(nm)}</b>", f"🆔 <code>{ent.id}</code>" + (" | " + " ".join("@" + esc(x) for x in un) if un else ""),
+                 f"📝 {esc(fu.about)}" if getattr(fu, "about", None) else "📝 بیو: ندارد"]
+            if badges: L.append(" | ".join(badges))
+            L.append(f"📅 سن اکانت: {id_age(ent.id)}")
+            L.append(f"🖼 تصاویر: {fa(photos)} | 👥 گروه مشترک: {fa(getattr(fu, 'common_chats_count', 0) or 0)}")
+            L.append(f"🕐 آخرین بازدید: {_seen(u.status).lstrip('🕐 ')}")
+            L.append("🦅 در ققنوس: " + ("، ".join(rel) if rel else "بدون رابطهٔ ثبت‌شده") + ("" if ru else " | عضو ربات نیست"))
+            L.append("\nℹ️ برای اطلاعات کامل: <code>.ایدی کامل</code>")
+            await say(ev, "\n".join(L)); return
         dc = getattr(getattr(u, "photo", None), "dc_id", None)
         bd = getattr(fu, "birthday", None)
         L = [f"🪪 <b>{esc(nm)}</b>", "━━━━━━━━━━━━",
@@ -4756,6 +5593,209 @@ async def w_panel(ev, owner, a):
     await say(ev, "👛 مدیریت کامل ولت‌ها: <code>.پنل</code> ← «👛 ولت‌ها»")
 
 
+# ============================================================================= دستورهای نسخهٔ جدید (امضا، کد، حساب، چت‌های مرده، یادداشت، لینک، خلاصه، تکرار)
+@reg("امضا", "signature")
+async def c_sig(ev, owner, a):
+    k = f"sig_{owner}"
+    if not a:
+        cur = C.get_setting(k); on = C.sw(owner, "signature", 0)
+        await say(ev, f"✍️ <b>امضای خودکار</b>\n • وضعیت: {'روشن' if on else 'خاموش'}\n • متن: {esc(cur) if cur else 'تنظیم نشده'}\n\n<code>.امضا متن شما</code> | <code>.امضا روشن</code> | <code>.امضا خاموش</code> | <code>.امضا حذف</code>"); return
+    w = a[0]
+    if w in ("روشن", "on"):
+        if not C.get_setting(k): await say(ev, "⚠️ ابتدا متن امضا را تنظیم کنید: <code>.امضا متن شما</code>"); return
+        C.set_switch(owner, "signature", True); await say(ev, "✅ امضای خودکار روشن شد."); return
+    if w in ("خاموش", "off"): C.set_switch(owner, "signature", False); await say(ev, "✅ امضای خودکار خاموش شد."); return
+    if w in ("حذف", "پاک"): C.set_setting(k, ""); C.set_switch(owner, "signature", False); await say(ev, "✅ امضا حذف شد."); return
+    t = " ".join(a)[:120]; C.set_setting(k, t); C.set_switch(owner, "signature", True)
+    await say(ev, f"✅ امضا تنظیم و روشن شد:\n{esc(t)}")
+
+
+@reg("کد", "code")
+async def c_code(ev, owner, a):
+    t = " ".join(a)
+    if not t and ev.reply_to_msg_id:
+        rp = await ev.get_reply_message(); t = (rp.raw_text or "") if rp else ""
+    if not t: await say(ev, "ℹ️ <code>.کد متن</code> یا روی یک پیام ریپلای کنید."); return
+    await say(ev, f"<pre>{esc(t[:3800])}</pre>")
+
+
+import ast as _ast, operator as _op
+_CALC_OPS = {_ast.Add: _op.add, _ast.Sub: _op.sub, _ast.Mult: _op.mul, _ast.Div: _op.truediv, _ast.FloorDiv: _op.floordiv, _ast.Mod: _op.mod, _ast.Pow: _op.pow}
+
+def calc_eval(expr):
+    """محاسبهٔ امن عبارت ریاضی؛ ValueError برای ورودی نامعتبر"""
+    e = dg(expr).translate(str.maketrans({"×": "*", "✕": "*", "x": "*", "X": "*", "÷": "/", "٫": ".", "،": "", ",": "", "^": "^", "−": "-", "–": "-"}))
+    e = e.replace("^", "**").replace(" ", "")
+    if not e or len(e) > 120 or not re.match(r"^[0-9+\-*/().%]+$", e): raise ValueError("عبارت نامعتبر است")
+    def ev_(n):
+        if isinstance(n, _ast.Expression): return ev_(n.body)
+        if isinstance(n, _ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool): return n.value
+        if isinstance(n, _ast.UnaryOp) and isinstance(n.op, (_ast.USub, _ast.UAdd)):
+            v = ev_(n.operand); return -v if isinstance(n.op, _ast.USub) else v
+        if isinstance(n, _ast.BinOp) and type(n.op) in _CALC_OPS:
+            l, r = ev_(n.left), ev_(n.right)
+            if isinstance(n.op, _ast.Pow) and (abs(r) > 1000 or abs(l) > 1e12): raise ValueError("توان خیلی بزرگ است")
+            if isinstance(n.op, (_ast.Div, _ast.FloorDiv, _ast.Mod)) and r == 0: raise ValueError("تقسیم بر صفر")
+            return _CALC_OPS[type(n.op)](l, r)
+        raise ValueError("عبارت نامعتبر است")
+    try: tree = _ast.parse(e, mode="eval")
+    except SyntaxError: raise ValueError("عبارت نامعتبر است")
+    v = ev_(tree)
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")): raise ValueError("نتیجه نامعتبر است")
+        v = round(v, 8); v = int(v) if v == int(v) and abs(v) < 1e15 else v
+    return v
+
+def fmt_num(v):
+    if isinstance(v, int): return fa(f"{v:,}".replace(",", "٬"))
+    ip, _, fp = f"{v:.8f}".rstrip("0").partition("."); return fa(f"{int(ip):,}".replace(",", "٬") + ("٫" + fp if fp else ""))
+
+@reg("حساب", "calc", "محاسبه")
+async def c_calc(ev, owner, a):
+    ex = " ".join(a)
+    if not ex and ev.reply_to_msg_id:
+        rp = await ev.get_reply_message(); ex = (rp.raw_text or "") if rp else ""
+    if not ex.strip(): await say(ev, "ℹ️ مثال: <code>.حساب 15*30</code> | <code>.حساب (۱۲+۸)÷۴</code> | <code>.حساب 2^10</code>"); return
+    try: v = calc_eval(ex)
+    except ValueError as e: await say(ev, f"⚠️ {esc(e)}. مثال: <code>.حساب 15*30</code>"); return
+    await say(ev, f"🧮 <code>{esc(ex.strip())}</code> = <b>{fmt_num(v)}</b>")
+
+
+@reg("چت های مرده", "چت‌های مرده", "deadchats")
+async def c_dead(ev, owner, a):
+    days = int(dg(a[0])) if a and dg(a[0]).isdigit() else 30
+    days = max(1, min(days, 3650)); cut = time.time() - days * 86400; rows = []
+    async for d in ev.client.iter_dialogs(limit=400):
+        if d.is_channel and not d.is_group: continue
+        lm = d.date.timestamp() if d.date else 0
+        if lm and lm < cut: rows.append((lm, d))
+    rows.sort(key=lambda x: x[0])
+    if not rows: await say(ev, f"✅ چتی که بیشتر از {fa(days)} روز بی‌فعالیت باشد پیدا نشد."); return
+    L = [f"💤 <b>چت‌های بی‌فعالیت (بیش از {fa(days)} روز)</b>", f"تعداد: {fa(len(rows))}", ""]
+    for lm, d in rows[:40]:
+        L.append(f" • {esc((d.name or '—')[:30])} — {fa(int((time.time() - lm) // 86400))} روز پیش")
+    if len(rows) > 40: L.append(f"… و {fa(len(rows) - 40)} مورد دیگر")
+    await say(ev, "\n".join(L))
+
+
+@reg("یادداشت", "note", "notes")
+async def c_note(ev, owner, a):
+    if not a or a[0] in ("لیست", "list"):
+        rows = all_("SELECT id,title FROM notes WHERE user_id=? ORDER BY id DESC LIMIT 30", (owner,))
+        await say(ev, "📓 <b>یادداشت‌ها</b>\n" + ("\n".join(f" • <b>{r[0]}</b> — {esc(r[1][:40])}" for r in rows) if rows else "یادداشتی ثبت نشده.") +
+                  "\n\n<code>.یادداشت افزودن عنوان | متن</code>\n<code>.یادداشت نمایش شماره</code> | <code>.یادداشت حذف شماره</code>"); return
+    w = a[0]; rest = " ".join(a[1:])
+    if w in ("افزودن", "add", "جدید"):
+        t, _, b = rest.partition("|"); t = t.strip(); b = b.strip() or t
+        if not t: await say(ev, "⚠️ <code>.یادداشت افزودن عنوان | متن</code>"); return
+        c = dbq("INSERT INTO notes (user_id,title,body,ts) VALUES (?,?,?,?)", (owner, t[:80], b[:3500], time.time()))
+        await say(ev, f"✅ یادداشت شمارهٔ <b>{c.lastrowid}</b> ذخیره شد."); return
+    if w in ("نمایش", "show", "بخوان", "حذف", "del"):
+        n = dg(a[1]) if len(a) > 1 else ""
+        r = one("SELECT id,title,body FROM notes WHERE id=? AND user_id=?", (int(n), owner)) if n.isdigit() else None
+        if not r: await say(ev, "⚠️ یادداشت پیدا نشد؛ شماره را از <code>.یادداشت لیست</code> ببینید."); return
+        if w in ("حذف", "del"): dbq("DELETE FROM notes WHERE id=? AND user_id=?", (r[0], owner)); await say(ev, "🗑 یادداشت حذف شد."); return
+        await say(ev, f"📓 <b>{esc(r[1])}</b>\n\n{esc(r[2])}"); return
+    t, _, b = " ".join(a).partition("|"); b = b.strip() or t.strip()
+    c = dbq("INSERT INTO notes (user_id,title,body,ts) VALUES (?,?,?,?)", (owner, t.strip()[:80], b[:3500], time.time()))
+    await say(ev, f"✅ یادداشت شمارهٔ <b>{c.lastrowid}</b> ذخیره شد.")
+
+
+@reg("بررسی لینک", "linkcheck")
+async def c_linkcheck(ev, owner, a):
+    u = (a[0] if a else "").strip()
+    if not u and ev.reply_to_msg_id:
+        rp = await ev.get_reply_message(); m = re.search(r"https?://\S+", (rp.raw_text or "") if rp else ""); u = m.group(0) if m else ""
+    if not u: await say(ev, "ℹ️ <code>.بررسی لینک https://example.com</code>"); return
+    if not re.match(r"^https?://", u): u = "http://" + u
+    host = urllib.parse.urlparse(u).hostname or ""
+    flags = []
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", host): flags.append("آدرس به‌صورت IP است")
+    if "xn--" in host: flags.append("دامنهٔ punycode (احتمال جعل شباهت حروف)")
+    if host.count(".") >= 4: flags.append("زیردامنه‌های زیاد")
+    if host.split(".")[-1] in ("tk", "ml", "ga", "cf", "gq", "zip", "mov"): flags.append("پسوند پرریسک")
+    if host in ("bit.ly", "t.co", "tinyurl.com", "is.gd", "cutt.ly", "rebrand.ly", "goo.gl"): flags.append("لینک کوتاه‌شده")
+    if u.startswith("http://"): flags.append("بدون HTTPS")
+    final = u; code = "?"
+    try:
+        r = await http("GET", u); final = str(r.url); code = r.status_code
+        if urllib.parse.urlparse(final).hostname != host: flags.append("به دامنهٔ دیگری هدایت می‌شود")
+    except Exception as e: flags.append(f"باز نشد ({type(e).__name__})")
+    risk = "🔴 پرریسک" if len(flags) >= 3 else ("🟡 محتاط باشید" if flags else "🟢 نشانهٔ مشکوکی دیده نشد")
+    await say(ev, f"🔗 <b>بررسی لینک</b>\n • دامنه: <code>{esc(host)}</code>\n • وضعیت: {esc(code)}\n • مقصد نهایی: <code>{esc(final[:150])}</code>\n • نتیجه: {risk}" + ("\n\n⚠️ " + "\n⚠️ ".join(esc(f) for f in flags) if flags else "") + "\n\nℹ️ این بررسی فقط ظاهری است و جایگزین آنتی‌ویروس نیست.")
+
+
+@reg("کوتاه", "shorten", "کوتاه کن")
+async def c_short(ev, owner, a):
+    u = (a[0] if a else "").strip()
+    if not u: await say(ev, "ℹ️ <code>.کوتاه https://example.com/long</code>"); return
+    if not re.match(r"^https?://", u): u = "https://" + u
+    r = await http("GET", "https://is.gd/create.php", params={"format": "simple", "url": u})
+    await say(ev, f"🔗 لینک کوتاه: {esc(r.text.strip())}")
+
+
+@reg("خلاصه", "summary")
+async def c_summary(ev, owner, a):
+    n = int(dg(a[0])) if a and dg(a[0]).isdigit() else 50; n = max(10, min(n, 300)); lines = []
+    async for m in ev.client.iter_messages(ev.chat_id, limit=n):
+        if m.raw_text and not m.raw_text.startswith("."): lines.append(f"{m.sender_id}: {m.raw_text[:200]}")
+    if len(lines) < 5: await say(ev, "ℹ️ پیام کافی برای خلاصه‌سازی وجود ندارد."); return
+    txt = "\n".join(reversed(lines))[:6000]
+    ans = await C.ai_ask("این گفتگو را در ۵ تا ۸ خط فارسی رسمی خلاصه کن و موضوعات اصلی را فهرست کن:\n" + txt, "تو دستیار خلاصه‌سازی گفتگو هستی. فقط خلاصه را بنویس.")
+    if not ans or ans.startswith("⚠️"): await say(ev, "⚠️ سرویس هوش مصنوعی برای خلاصه‌سازی در دسترس نیست (کلید API را در پنل ادمین بررسی کنید)."); return
+    await say(ev, f"📝 <b>خلاصهٔ {fa(len(lines))} پیام اخیر</b>\n\n{esc(ans[:3500])}")
+
+
+@reg("یادآوری تکرار", "تکرار یادآور", "قبض")
+async def c_repeat_rem(ev, owner, a):
+    # .یادآوری تکرار 30 روز پرداخت قبض برق   |  .قبض 30 روز ...
+    sec, n = _secs(a)
+    if not sec or sec < 3600: await say(ev, "ℹ️ <code>.یادآوری تکرار 30 روز پرداخت قبض برق</code> (حداقل هر یک ساعت؛ واحدها: ساعت/روز)"); return
+    txt = " ".join(a[n:]) or "⏰ یادآوری دوره‌ای"
+    rid = _add_rem(owner, 0, f"🔁 <b>یادآوری دوره‌ای</b>\n{esc(txt)}", time.time() + sec, "remind")
+    dbq("UPDATE reminders SET rep=? WHERE id=?", (int(sec), rid))
+    await say(ev, f"✅ یادآور دوره‌ای #{rid} تنظیم شد؛ هر {fmt_dur(sec)} تکرار می‌شود. (حذف: <code>.حذف یادآور {rid}</code>)")
+
+
+@reg("بهترین ساعت", "ساعت پست", "besthour")
+async def c_besthour(ev, owner, a):
+    ch = a[0] if a else ev.chat_id
+    try: ch = int(dg(str(ch))) if str(dg(str(ch))).lstrip("-").isdigit() else ch
+    except Exception: pass
+    posts = []
+    async for m in ev.client.iter_messages(ch, limit=200):
+        if getattr(m, "views", None) and m.date: posts.append((m.date.astimezone(_tehran()).hour, m.views))
+    if len(posts) < 10: await say(ev, "ℹ️ برای آمار دست‌کم ۱۰ پست دارای بازدید لازم است. مثال: <code>.بهترین ساعت @channel</code>"); return
+    by = {}
+    for h, v in posts: by.setdefault(h, []).append(v)
+    avg = sorted(((sum(v) / len(v), h, len(v)) for h, v in by.items()), reverse=True)
+    L = [f"📊 <b>بهترین ساعت انتشار (به وقت تهران)</b>", f"بر پایهٔ {fa(len(posts))} پست اخیر", ""]
+    for i, (m_, h, n) in enumerate(avg[:3], 1): L.append(f" {['🥇','🥈','🥉'][i - 1]} ساعت {fa(f'{h:02d}')}:۰۰ — میانگین {fa(int(m_))} بازدید ({fa(n)} پست)")
+    L.append(f"\n💡 پیشنهاد: پست‌های مهم را حدود ساعت {fa(f'{avg[0][1]:02d}')}:۰۰ منتشر کنید.")
+    await say(ev, "\n".join(L))
+
+
+@reg("تشخیص لحن", "tone")
+async def c_tone_detect(ev, owner, a):
+    t = " ".join(a)
+    if not t and ev.reply_to_msg_id:
+        rp = await ev.get_reply_message(); t = (rp.raw_text or "") if rp else ""
+    if not t: await say(ev, "ℹ️ روی پیام ریپلای کنید یا بنویسید: <code>.تشخیص لحن متن</code>"); return
+    await say(ev, f"🎭 <b>لحن پیام:</b> {tone_guess(t)}")
+
+
+_TONE_W = {"😠 تند / عصبانی": ("لعنت", "مزخرف", "بی‌شعور", "احمق", "عصبانی", "ببند", "حرص", "اه ", "!!!", "کثافت"),
+           "😢 غمگین": ("ناراحت", "غمگین", "گریه", "دلم گرفته", "افسرده", "تنهام", "متاسفم", "متأسفم", "😢", "😭"),
+           "😄 شاد / دوستانه": ("ممنون", "عالی", "دمت گرم", "خوشحال", "😂", "😍", "❤️", "مرسی", "خوبه", "هورا", "😊", "😄"),
+           "❓ پرسشی": ("؟", "?", "چرا", "چطور", "کجا", "کی ", "آیا"),
+           "🎩 رسمی": ("با احترام", "محترم", "خواهشمند", "جناب", "سرکار", "ضمن تشکر")}
+
+def tone_guess(t):
+    sc = {k: sum(1 for w in ws if w in t) for k, ws in _TONE_W.items()}
+    k = max(sc, key=sc.get)
+    return k if sc[k] else "😐 خنثی"
+
+
 #@@MODULE admin_panel
 # -*- coding: utf-8 -*-
 """پنل ادمین کامل ققنوس v3 — کنترل کاربران، سلف، تنظیمات، پاسخ‌ها، کدها، تیکت‌ها، لاگ و بکاپ"""
@@ -4797,6 +5837,17 @@ NOTIFS = [("notify_new_user", "🆕 کاربر جدید"), ("notify_self", "👻
           ("notify_big_bet", "🎰 شرط بزرگ"), ("notify_error", "⚠️ خطاهای ربات")]
 # (key, label, kind, min, max)  kind: price | setting
 NUMS = {
+    "pay": [("setting:pp_30", "📦 قیمت ۳۰ روزه (تومان)"), ("setting:pp_90", "📦 قیمت ۹۰ روزه (تومان)"), ("setting:pp_180", "📦 قیمت ۱۸۰ روزه (تومان)"),
+            ("setting:pay_min", "📏 حداقل شارژ (تومان)"), ("setting:pay_max", "📏 حداکثر شارژ (تومان)")],
+    "payref": [("setting:ref_paid_days", "🎁 روز سلف هدیه به دعوت‌کننده (بعد از خرید دعوت‌شده)")],
+    "card": [("setting:card_name", "👤 نام صاحب کارت"), ("setting:card_number", "💳 شمارهٔ کارت")],
+    "gw": [("setting:gw_merchant", "🔑 کد مرچنت زرین‌پال"), ("setting:gw_callback", "🔗 آدرس بازگشت درگاه")],
+    "comp": [("setting:team_create_fee", "🛡 هزینهٔ ساخت تیم"), ("setting:team_max_members", "👥 حداکثر اعضای تیم"), ("setting:prize_team_1", "🥇 جایزهٔ هر عضو تیم اول هفته"),
+             ("setting:prize_team_2", "🥈 جایزهٔ هر عضو تیم دوم"), ("setting:prize_team_3", "🥉 جایزهٔ هر عضو تیم سوم"), ("setting:bazaar_fee_pct", "🛒 کارمزد بازارچه (٪)"),
+             ("setting:bazaar_min_price", "🛒 حداقل قیمت آگهی"), ("setting:bazaar_max_price", "🛒 حداکثر قیمت آگهی"), ("setting:gbomb_fee", "💣 ورودیه بمب گروهی"),
+             ("setting:gbomb_fee_pct", "💣 کارمزد جایزه (٪)"), ("setting:gbomb_lobby_sec", "💣 ثانیهٔ ثبت‌نام"), ("setting:gbomb_prize", "💣 جایزه وقتی ورودیه ۰ است")],
+    "chan": [("setting:league_channel", "📣 آیدی کانال (@یوزرنیم یا -100…)"), ("setting:chan_duel_min", "⚔️ حداقل مبلغ دوئل برای پست زنده در کانال"), ("setting:chan_week_post", "🗓 ارسال نتایج هفتگی به کانال (۱=بله ۰=نه)"),
+             ("setting:chan_duel_post", "📡 پست زندهٔ دوئل‌های بزرگ (۱=بله ۰=نه)")],
     "league": [("setting:duel_fee_pct", "💸 کارمزد دوئل (٪)"), ("setting:trophy_win", "🏅 جام هر برد"), ("setting:trophy_loss", "📉 جام هر باخت"),
                ("setting:duel_min", "🔽 حداقل مبلغ دوئل"), ("setting:duel_max", "🔼 حداکثر مبلغ دوئل")],
     "prize": [("setting:prize_season_1", "🥇 فصل: روز سلف نفر اول"), ("setting:prize_season_2", "🥈 فصل: روز سلف نفر دوم"), ("setting:prize_season_3", "🥉 فصل: روز سلف نفر سوم"),
@@ -4818,7 +5869,7 @@ NUMS = {
             ("setting:big_bet_threshold", "🔔 حد اعلان شرط بزرگ")],
     "reply": [("setting:cd_enemy", "⚔️ فاصله‌ی پاسخ به دشمن (ثانیه؛ ۰ = هر پیام)"), ("setting:cd_friend", "💛 فاصله‌ی پاسخ به دوست (ثانیه)"),
               ("setting:cd_rafigh", "🤝 فاصله‌ی پاسخ به رفیق (ثانیه)"), ("setting:reply_delay_min", "⏳ حداقل تأخیر پاسخ (ثانیه)"), ("setting:reply_delay_max", "⏳ حداکثر تأخیر پاسخ (ثانیه)")],
-    "sys": [("setting:rate_limit_per_minute", "🚦 حد پیام در دقیقه"), ("setting:force_channel", "📣 کانال عضویت (@یوزرنیم)"),
+    "sys": [("setting:ai_system", "📝 پرامپت سیستمی هوش مصنوعی"), ("setting:rate_limit_per_minute", "🚦 حد پیام در دقیقه"), ("setting:force_channel", "📣 کانال عضویت (@یوزرنیم)"),
             ("setting:ai_api_key", "🔑 کلید API هوش مصنوعی"), ("setting:ai_base_url", "🌐 آدرس API"), ("setting:ai_model", "🧬 نام مدل")],
 }
 LABEL = {k: l for v in NUMS.values() for k, l in v}
@@ -4831,7 +5882,7 @@ def val(kind, k):
 
 
 def mask(k, v):
-    return (v[:4] + "•••" + v[-3:]) if k.endswith("api_key") and len(v) > 8 else (v or "—")
+    return (v[:4] + "•••" + v[-3:]) if k.endswith(("api_key", "gw_merchant")) and len(v) > 8 else (v or "—")
 
 
 # ---------------------------------------------------------------- نما
@@ -4882,26 +5933,26 @@ ADMIN_CATS = {
     "selfs": ("👻 سلف‌ها", [("👻 مدیریت سلف‌ها", "a:selfs:0"), ("➕ سلف برای دیگران", "a:grant"), ("💲 قیمت سلف", "a:nums:self"),
                             ("💬 پیام‌های سلف", "a:sm:0"), ("⏱ رفتار پاسخ‌ها", "a:nums:reply")]),
     "eco": ("💰 اقتصاد", [("💰 اقتصاد و قیمت‌ها", "a:nums:eco"), ("🎟 کدهای هدیه", "a:codes:gift"), ("🏷 کدهای تخفیف", "a:codes:disc")]),
-    "games": ("🎮 بازی‌ها", [("🎰 تنظیمات شرطبندی", "a:nums:bet"), ("🏆 لیگ و دوئل", "a:nums:league"), ("🎁 جوایز هفته و فصل", "a:nums:prize"), ("🎯 ماموریت‌های روزانه", "a:nums:mission")]),
+    "games": ("🎮 بازی‌ها", [("🎰 تنظیمات شرطبندی", "a:nums:bet"), ("🏆 لیگ و دوئل", "a:nums:league"), ("🎁 جوایز هفته و فصل", "a:nums:prize"), ("🎯 ماموریت‌های روزانه", "a:nums:mission"), ("📣 کانال نتایج/دوئل زنده", "a:nums:chan"), ("🏟 تورنمنت", "a:trn"), ("⚙️ تیم، بازارچه و بمب", "a:nums:comp")]),
     "texts": ("💬 پیام‌ها و پاسخ‌ها", [("📝 متن پیام‌های ربات", "a:texts"), ("🎭 لحن ربات", "a:tone"), ("⚔️ پاسخ‌های دشمن", "a:words:enemy"), ("💛 پاسخ‌های دوست", "a:words:friend"),
                                      ("🤝 پاسخ‌های رفیق", "a:words:rafigh"), ("😀 واکنش‌ها", "a:react")]),
-    "comm": ("📣 ارتباط", [("📣 ارسال همگانی", "a:bc"), ("📩 تیکت‌ها", "a:tickets")]),
+    "comm": ("📣 ارتباط", [("📣 ارسال همگانی", "a:bc"), ("⏰ پیام زمان‌بندی‌شده", "a:sbc"), ("📩 تیکت‌ها", "a:tickets")]),
     "ai": ("🧠 هوش مصنوعی", [("🧠 تنظیمات هوش مصنوعی", "a:ai"), ("🤖 دستیار و یادگیری", "a:nums:assist")]),
-    "sys": ("⚙️ سیستم", [("⚙️ ویژگی‌ها (روشن/خاموش)", "a:feat"), ("🔧 تنظیمات سیستم", "a:nums:sys"), ("💾 بکاپ و خروجی", "a:backup"), ("📡 وضعیت سرور", "a:server")]),
+    "sys": ("⚙️ سیستم", [("💳 حالت ربات (رایگان/پولی)", "a:pmode"), ("⚙️ ویژگی‌ها (روشن/خاموش)", "a:feat"), ("🔧 تنظیمات سیستم", "a:nums:sys"), ("💾 بکاپ و خروجی", "a:backup"), ("📡 وضعیت سرور", "a:server")]),
 }
 
 
 def kb_main():
     off = get_setting("maintenance") == "1"
     kb = [[B("🔴 ربات خاموش است — روشن کن" if off else "🟢 ربات روشن است — خاموش کن", callback_data="a:pwr")]]
-    keys = list(ADMIN_CATS)
-    for k in range(0, len(keys), 2): kb.append([B(ADMIN_CATS[x][0], callback_data=f"a:cat:{x}") for x in keys[k:k + 2]])
+    cats = admin_cats(); keys = list(cats)
+    for k in range(0, len(keys), 2): kb.append([B(cats[x][0], callback_data=f"a:cat:{x}") for x in keys[k:k + 2]])
     kb.append([B("🔙 پنل کاربری", callback_data="m:main")])
     return kb
 
 
 def kb_cat(key):
-    title, items = ADMIN_CATS[key]; kb, row = [], []
+    title, items = admin_cats().get(key) or ("⚠️ این بخش در این حالت فعال نیست", []); kb, row = [], []
     for t, cb in items:
         row.append(B(t, callback_data=cb))
         if len(row) == 2: kb.append(row); row = []
@@ -4932,7 +5983,8 @@ def user_card(uid):
     ref = f" | دعوت‌کننده <code>{u[8]}</code>" if u[8] else ""
     sl = (f"🟢 فعال ({fmt_dur(s[4] - time.time())})" if session_active(uid) else "⚪ غیرفعال")
     g = one("SELECT minutes FROM self_grants WHERE user_id=?", (uid,))
-    return (f"👤 <b>{esc(u[2])}</b> @{esc(u[1])}\n🆔 <code>{uid}</code>\n━━━━━━━━━━━━━━━\n💰 سکه: <b>{u[3]}</b> | 🏷 {get_title(u[3])}\n"
+    money = f"💵 کیف پول: <b>{fmt_toman(tw_get(uid))}</b>" if paid_mode() else f"💰 سکه: <b>{u[3]}</b> | 🏷 {get_title(u[3])}"
+    return (f"👤 <b>{esc(u[2])}</b> @{esc(u[1])}\n🆔 <code>{uid}</code>\n━━━━━━━━━━━━━━━\n{money}\n"
             f"👑 ادمین: {'✅' if u[4] else '❌'} | 🚫 مسدود: {'✅' if u[5] else '❌'}\n👻 سلف: {sl}" + (f" | 🎁 هدیه‌ی در انتظار: {fmt_dur(g[0] * 60)}" if g else "") +
             f"\n🎮 برد/باخت: {st[0]}/{st[1]} | 🎲 کل شرط: {st[2]}\n🔥 پیاپی: {u[7] or 0} | 👥 دعوت: {rc}{ref}\n"
             f"💬 پیام‌ها: {one('SELECT COALESCE(msg_count,0) FROM users WHERE user_id=?', (uid,))[0]}\n📅 عضویت: {tm(u[9])} | 👁 آخرین فعالیت: {tm(one('SELECT last_seen FROM users WHERE user_id=?', (uid,))[0])}"
@@ -4941,19 +5993,254 @@ def user_card(uid):
 
 def kb_user(uid):
     u = get_user(uid)
-    return [[B("➕ سکه", callback_data=f"a:coin:{uid}:+"), B("➖ سکه", callback_data=f"a:coin:{uid}:-"), B("🎯 تنظیم", callback_data=f"a:coin:{uid}:=")],
+    coin_row = [B("💵 کیف پول تومانی", callback_data=f"a:tw:{uid}"), B("➖ کاهش مدت سلف", callback_data=f"a:sred:{uid}")] if paid_mode() else \
+               [B("➕ سکه", callback_data=f"a:coin:{uid}:+"), B("➖ سکه", callback_data=f"a:coin:{uid}:-"), B("🎯 تنظیم", callback_data=f"a:coin:{uid}:=")]
+    return [coin_row,
             [B("✅ آزاد" if u[5] else "🚫 مسدود", callback_data=f"a:ban:{uid}"), B("👑 ادمین" if not u[4] else "👤 حذف ادمین", callback_data=f"a:adm:{uid}")],
-            [B("👻 اعطای سلف", callback_data=f"a:grantu:{uid}"), B("⛔ لغو سلف", callback_data=f"a:revoke:{uid}")],
+            [B("👻 اعطای سلف", callback_data=f"a:grantu:{uid}"), B("⛔ لغو سلف", callback_data=f"a:revoke:{uid}")] + ([] if paid_mode() else [B("➖ کاهش مدت سلف", callback_data=f"a:sred:{uid}")]),
             [B("✉️ پیام به کاربر", callback_data=f"a:dm:{uid}"), B("📝 یادداشت", callback_data=f"a:note:{uid}")],
             [B("🧾 تراکنش‌ها", callback_data=f"a:utx:{uid}"), B("🪵 رویدادها", callback_data=f"a:uev:{uid}")],
             [B("🔄 ریست هدیه روزانه", callback_data=f"a:rstd:{uid}"), B("🗑 ریست سلف‌ها (لیست‌ها)", callback_data=f"a:rstl:{uid}")],
             [B("🔙 لیست کاربران", callback_data="a:users:0")]]
 
 
+# ---------------------------------------------------------------- حالت پولی (ادمین)
+PAID_A = {"pmode", "pmodeset", "rcs", "rcv", "rcok", "rcno", "rcamt", "tw", "twop", "twh", "sales", "sred", "payset", "ptog"}
+
+PAY_CAT = ("💳 مالی و فروش", [("📥 رسیدهای در انتظار", "a:rcs"), ("📈 گزارش فروش", "a:sales"), ("💵 قیمت اشتراک‌ها", "a:nums:pay"), ("💳 تنظیمات پرداخت", "a:payset"),
+                              ("🏷 کدهای تخفیف", "a:codes:disc"), ("🎁 رفرال (روز هدیه)", "a:nums:payref")])
+
+
+def admin_cats():
+    c = dict(ADMIN_CATS)
+    if not paid_mode(): return c
+    for k in ("eco", "games"): c.pop(k, None)
+    t, items = c["selfs"]; c["selfs"] = (t, [i for i in items if i[1] != "a:nums:self"])
+    out = {}
+    for k, v in c.items():
+        out[k] = v
+        if k == "selfs": out["pay"] = PAY_CAT
+    return out
+
+
+async def edit_any(q, text, kb=None):
+    """ویرایش پیام متنی یا کپشن پیام عکس‌دار"""
+    mk = KM(wrap(kb)) if kb else None
+    try: await q.edit_message_text(text[:4000], reply_markup=mk, parse_mode=H, disable_web_page_preview=True); return
+    except Exception as e:
+        if "not modified" in str(e).lower(): return
+    try: await q.edit_message_caption(caption=text[:1000], reply_markup=mk, parse_mode=H)
+    except Exception as e:
+        if "not modified" not in str(e).lower(): log.warning(f"edit_any: {e}")
+
+
+def receipt_card(r):
+    st = {"pending": "⏳ در انتظار", "approved": "✅ تأیید شده", "rejected": "❌ رد شده"}.get(r[5], r[5])
+    return (f"🧾 <b>رسید #{r[0]}</b> ({'کارت به کارت' if r[3] == 'card' else 'آنلاین'})\n👤 {user_label(r[1])}\n💵 مبلغ: <b>{fmt_toman(r[2])}</b>\n📌 وضعیت: {st}\n🕐 {datetime.fromtimestamp(r[6] or 0).strftime('%Y/%m/%d %H:%M')}"
+            + (f"\n📝 توضیح: {esc(r[8])}" if r[8] else ""))
+
+
+async def notify_receipt_ok(ctx, uid, amt):
+    try: await ctx.bot.send_message(uid, texts.render("pay_rcpt_ok", amount=fmt_toman(amt), bal=fmt_toman(tw_get(uid))), parse_mode=H)
+    except Exception: pass
+
+
+async def paid_admin(update, ctx, a, p, me):
+    q = update.callback_query
+    if a == "pmode":
+        on = paid_mode()
+        await show(update, f"💳 <b>حالت ربات</b>\n━━━━━━━━━━━━━━━\nحالت فعلی: <b>{'پولی (اشتراکی)' if on else 'رایگان (سکه‌ای)'}</b>\n\n"
+                           "• رایگان: سکه، بازی، لیگ، ماموریت و… فعال است.\n• پولی: بدون سکه و بازی؛ کاربران با کیف پول تومانی اشتراک سلف می‌خرند و پنل ادمین بخش مالی دارد.\n\n"
+                           "ℹ️ با تغییر حالت هیچ داده‌ای پاک نمی‌شود و هر زمان می‌توانید برگردید.",
+                   [[B("🔁 تغییر به حالت " + ("رایگان" if on else "پولی"), callback_data=f"a:pmodeset:{0 if on else 1}")]] + bk("a:cat:sys")); return True
+    if a == "pmodeset":
+        set_setting("paid_mode", "1" if p[2] == "1" else "0"); log_admin(me, "paid_mode", p[2])
+        await show(update, f"✅ حالت ربات روی <b>{'پولی' if p[2] == '1' else 'رایگان'}</b> تنظیم شد.", [[B("🛡 پنل ادمین", callback_data="a:main")]]); return True
+    if a == "payset":
+        tg = lambda k, d="0": get_setting(k) == "1" if d == "0" else get_setting(k) != "0"
+        gw = tg("gw_enabled"); sb = tg("gw_sandbox"); cd = tg("card_enabled", "1")
+        await show(update, f"💳 <b>تنظیمات پرداخت</b>\n━━━━━━━━━━━━━━━\n💳 کارت به کارت: <b>{'روشن' if cd else 'خاموش'}</b>\n • نام: {esc(get_setting('card_name'))}\n • شماره: <code>{esc(get_setting('card_number'))}</code>\n\n"
+                           f"🌐 درگاه آنلاین (زرین‌پال): <b>{'روشن' if gw else 'خاموش'}</b>{' (حالت تست)' if sb else ''}\n • مرچنت: <code>{esc(mask('gw_merchant', get_setting('gw_merchant')))}</code>\n • آدرس بازگشت: {esc(get_setting('gw_callback') or 'پیش‌فرض (لینک ربات)')}\n\n"
+                           f"📏 حداقل شارژ: {fmt_toman(pay_min())} | حداکثر: {fmt_toman(pay_max())}",
+                   [[B(f"{'🟢' if cd else '🔴'} کارت به کارت", callback_data="a:ptog:card_enabled"), B(f"{'🟢' if gw else '🔴'} درگاه آنلاین", callback_data="a:ptog:gw_enabled")],
+                    [B(f"{'🟢' if sb else '🔴'} حالت تست درگاه", callback_data="a:ptog:gw_sandbox")],
+                    [B("✏️ نام صاحب کارت", callback_data="a:num:card:setting:card_name"), B("✏️ شمارهٔ کارت", callback_data="a:num:card:setting:card_number")],
+                    [B("🔑 کد مرچنت", callback_data="a:num:gw:setting:gw_merchant"), B("🔗 آدرس بازگشت", callback_data="a:num:gw:setting:gw_callback")],
+                    [B("📏 حداقل شارژ", callback_data="a:num:pay:setting:pay_min"), B("📏 حداکثر شارژ", callback_data="a:num:pay:setting:pay_max")]] + bk("a:cat:pay")); return True
+    if a == "ptog":
+        k = p[2]
+        if k not in ("card_enabled", "gw_enabled", "gw_sandbox"): return True
+        cur = get_setting(k) != "0" if k == "card_enabled" else get_setting(k) == "1"
+        set_setting(k, "0" if cur else "1"); await paid_admin(update, ctx, "payset", p, me); return True
+    if a == "rcs":
+        rows = all_("SELECT id,user_id,amount,kind,status FROM receipts WHERE status='pending' ORDER BY id LIMIT 20")
+        rec = all_("SELECT id,user_id,amount,kind,status FROM receipts WHERE status!='pending' ORDER BY id DESC LIMIT 8")
+        kb = [[B(f"⏳ #{r[0]} | {r[1]} | {fmt_toman(r[2])}", callback_data=f"a:rcv:{r[0]}")] for r in rows]
+        kb += [[B(f"{'✅' if r[4] == 'approved' else '❌'} #{r[0]} | {r[1]} | {fmt_toman(r[2])}", callback_data=f"a:rcv:{r[0]}")] for r in rec]
+        await show(update, f"📥 <b>رسیدها</b>\n━━━━━━━━━━━━━━━\nدر انتظار: <b>{len(rows)}</b>" + ("" if rows or rec else "\nرسیدی ثبت نشده."), kb + bk("a:cat:pay")); return True
+    if a == "rcv":
+        r = receipt_get(int(p[2]))
+        if not r: await q.answer("پیدا نشد", show_alert=True); return True
+        kb = KM([[B("✅ تأیید", callback_data=f"a:rcok:{r[0]}"), B("❌ رد", callback_data=f"a:rcno:{r[0]}")], [B("✏️ تغییر مبلغ و تأیید", callback_data=f"a:rcamt:{r[0]}")]]) if r[5] == "pending" else None
+        try:
+            if r[4] and r[3] == "card": await ctx.bot.send_photo(me, r[4], caption=receipt_card(r), parse_mode=H, reply_markup=kb)
+            else: await ctx.bot.send_message(me, receipt_card(r), parse_mode=H, reply_markup=kb)
+        except Exception:
+            try: await ctx.bot.send_document(me, r[4], caption=receipt_card(r), parse_mode=H, reply_markup=kb)
+            except Exception as e: await ctx.bot.send_message(me, receipt_card(r) + f"\n⚠️ فایل رسید قابل ارسال نبود: {esc(e)}", parse_mode=H, reply_markup=kb)
+        return True
+    if a == "rcok":
+        rid = int(p[2]); ok_, uid, amt = receipt_approve(rid, me)
+        if not ok_: await q.answer("⚠️ این رسید قبلاً بررسی شده است.", show_alert=True); return True
+        log_admin(me, "receipt_ok", str(rid), {"amt": amt}); await notify_receipt_ok(ctx, uid, amt)
+        await edit_any(q, receipt_card(receipt_get(rid)), [[B("👤 کاربر", callback_data=f"a:u:{uid}")]]); return True
+    if a == "rcno":
+        rid = int(p[2]); r = receipt_get(rid)
+        if not r or r[5] != "pending": await q.answer("⚠️ این رسید قبلاً بررسی شده است.", show_alert=True); return True
+        ask(ctx, "rcno", rid=rid); await ctx.bot.send_message(me, f"❌ دلیل رد رسید #{rid} را بنویسید (برای متن پیش‌فرض «-» بفرستید):"); return True
+    if a == "rcamt":
+        rid = int(p[2]); r = receipt_get(rid)
+        if not r or r[5] != "pending": await q.answer("⚠️ این رسید قبلاً بررسی شده است.", show_alert=True); return True
+        ask(ctx, "rcamt", rid=rid); await ctx.bot.send_message(me, f"✏️ مبلغ تأییدی رسید #{rid} را به تومان بفرستید (مبلغ اعلامی: {fmt_toman(r[2])}):"); return True
+    if a == "tw":
+        uid = int(p[2]); u = get_user(uid)
+        if not u: await q.answer("کاربر نیست", show_alert=True); return True
+        await show(update, f"💵 <b>کیف پول تومانی</b>\n👤 {user_label(uid)}\n💰 موجودی: <b>{fmt_toman(tw_get(uid))}</b>",
+                   [[B("➕ افزایش", callback_data=f"a:twop:{uid}:+"), B("➖ کاهش", callback_data=f"a:twop:{uid}:-"), B("🎯 تنظیم", callback_data=f"a:twop:{uid}:=")],
+                    [B("📜 تاریخچه", callback_data=f"a:twh:{uid}")]] + bk(f"a:u:{uid}")); return True
+    if a == "twop":
+        ask(ctx, "twop", uid=int(p[2]), op=p[3]); verb = {"+": "افزودن", "-": "کسر", "=": "تنظیم موجودی روی"}[p[3]]
+        await show(update, f"💵 مبلغ {verb} (تومان) را بفرستید:", bk(f"a:tw:{p[2]}")); return True
+    if a == "twh":
+        rows = all_("SELECT kind,amount,created_at FROM wtx WHERE user_id=? ORDER BY id DESC LIMIT 20", (int(p[2]),))
+        await show(update, "📜 <b>تاریخچهٔ کیف پول</b>\n\n" + ("\n".join(f"{'🟢' if r[1] > 0 else '🔴'} {esc(r[0])}: {fmt_toman(abs(r[1]))} — {datetime.fromtimestamp(r[2] or 0).strftime('%m/%d %H:%M')}" for r in rows) or "—"), bk(f"a:tw:{p[2]}")); return True
+    if a == "sales":
+        r = sales_report(); last = all_("SELECT user_id,days,price,created_at FROM orders ORDER BY id DESC LIMIT 10")
+        await show(update, "📈 <b>گزارش فروش</b>\n━━━━━━━━━━━━━━━\n"
+                   f"📅 امروز: {fa(r['today'][0])} سفارش | {fmt_toman(r['today'][1])}\n🗓 ۷ روز: {fa(r['week'][0])} سفارش | {fmt_toman(r['week'][1])}\n📆 ۳۰ روز: {fa(r['month'][0])} سفارش | {fmt_toman(r['month'][1])}\n🧮 کل: {fa(r['all'][0])} سفارش | {fmt_toman(r['all'][1])}\n\n"
+                   f"💰 کل شارژهای تأییدشده: {fa(r['charges'][0])} بار | {fmt_toman(r['charges'][1])}\n👛 مجموع موجودی کیف‌پول‌ها: {fmt_toman(r['wallets'])}\n\n🧾 <b>آخرین فروش‌ها</b>\n" +
+                   ("\n".join(f" • {x[0]} | {fa(x[1])} روز | {fmt_toman(x[2])} | {datetime.fromtimestamp(x[3] or 0).strftime('%m/%d %H:%M')}" for x in last) or " —"), bk("a:cat:pay")); return True
+    if a == "sred":
+        ask(ctx, "sred", uid=int(p[2])); await show(update, "➖ <b>کاهش مدت سلف</b>\nمقدار کاهش را بفرستید (مثال: <code>2 روز</code> یا <code>5 ساعت</code>):", bk(f"a:u:{p[2]}")); return True
+    return False
+
+
+async def paid_admin_text(update, ctx, key, pl, text, me):
+    ok = lambda t, kb=None: say(update, t, kb or bk())
+    if key == "rcno":
+        note = "" if text.strip() == "-" else text.strip()[:200]
+        r_ok, uid = receipt_reject(pl["rid"], me, note or "مغایرت یا ناخوانا بودن رسید")
+        if not r_ok: await ok("⚠️ این رسید قبلاً بررسی شده است."); return True
+        log_admin(me, "receipt_no", str(pl["rid"]))
+        try: await ctx.bot.send_message(uid, texts.render("pay_rcpt_no", id=pl["rid"], note=esc(note or "مغایرت یا ناخوانا بودن رسید")), parse_mode=H)
+        except Exception: pass
+        await ok(f"✅ رسید #{pl['rid']} رد شد و به کاربر اطلاع داده شد.", bk("a:rcs")); return True
+    if key == "rcamt":
+        amt = parse_amount(text)
+        if not amt: await ok("❌ مبلغ نامعتبر."); return True
+        r_ok, uid, amt = receipt_approve(pl["rid"], me, amt)
+        if not r_ok: await ok("⚠️ این رسید قبلاً بررسی شده است."); return True
+        log_admin(me, "receipt_amt", str(pl["rid"]), {"amt": amt}); await notify_receipt_ok(ctx, uid, amt)
+        await ok(f"✅ رسید #{pl['rid']} با مبلغ {fmt_toman(amt)} تأیید شد.", bk("a:rcs")); return True
+    if key == "twop":
+        v = parse_amount(text)
+        if v is None: await ok("❌ عدد معتبر بفرست."); return True
+        uid, op = pl["uid"], pl["op"]
+        if op == "+": tw_add(uid, v, "admin_adjust", {"by": me})
+        elif op == "-": tw_add(uid, -min(v, tw_get(uid)), "admin_adjust", {"by": me})
+        else: tw_set(uid, v, me)
+        log_admin(me, "twallet", str(uid), {"op": op, "v": v})
+        try: await ctx.bot.send_message(uid, f"💰 موجودی کیف پول شما توسط ادمین تغییر کرد.\n • موجودی جدید: <b>{fmt_toman(tw_get(uid))}</b>", parse_mode=H)
+        except Exception: pass
+        await ok(f"✅ انجام شد. موجودی: <b>{fmt_toman(tw_get(uid))}</b>", bk(f"a:tw:{uid}")); return True
+    if key == "sred":
+        mins = parse_duration(text); uid = pl["uid"]
+        if not mins: await ok("❌ مدت نامعتبر."); return True
+        s = get_session(uid)
+        if not (s and s[2] and s[4] and s[4] > time.time()): await ok("⚠️ این کاربر سلف فعال ندارد."); return True
+        new = s[4] - mins * 60; dbq("UPDATE self_sessions SET expires_at=? WHERE user_id=?", (new, uid)); log_admin(me, "self_reduce", str(uid), {"min": mins})
+        await ok(f"✅ {fmt_dur(mins * 60)} از مدت سلف کم شد. " + ("(اشتراک به پایان رسید و در بررسی بعدی غیرفعال می‌شود)" if new <= time.time() else f"باقی‌مانده: {fmt_dur(new - time.time())}"), bk(f"a:u:{uid}")); return True
+    return False
+
+
+# ---------------------------------------------------------------- رقابت و پیام زمان‌بندی‌شده (ادمین)
+COMP_A = {"glog", "trn", "trnnew", "trnstart", "trncancel", "sbc", "sbcl", "sbcdel", "bcoff"}
+
+
+def official_wrap(text):
+    if get_setting("bc_official") == "0": return text
+    return f"🦅 <b>اطلاعیه رسمی | ققنوس</b>\n\n{text}\n\n— تیم ققنوس"
+
+
+async def comp_admin(update, ctx, a, p, me):
+    q = update.callback_query
+    if a == "glog":
+        rows = all_("SELECT ts,chat_id,user_id,text FROM grp_log ORDER BY id DESC LIMIT 15")
+        await show(update, "💬 <b>آخرین پیام‌هایی که ربات از گروه‌ها دریافت کرده</b>\n(اگر خالی است: حالت Privacy ربات را در BotFather غیرفعال کنید و ربات را ادمین گروه کنید)\n\n" +
+                   ("\n".join(f"• {datetime.fromtimestamp(r[0], _tehran_tz()).strftime('%H:%M:%S')} | {r[1]} | {r[2]} | {esc(r[3][:40])}" for r in rows) or "هنوز پیامی دریافت نشده."), bk("a:backup")); return True
+    if a == "bcoff":
+        set_setting("bc_official", "1" if get_setting("bc_official") == "0" else "0"); a = "sbc"
+    if a == "trn":
+        t = tn_current()
+        if not t:
+            await show(update, "🏟 <b>تورنمنت</b>\n━━━━━━━━━━━━━━━\nتورنمنت فعالی نیست.", [[B("➕ ساخت تورنمنت", callback_data="a:trnnew")]] + bk("a:cat:games")); return True
+        pl = tn_players(t[0])
+        await show(update, f"🏟 <b>تورنمنت #{t[0]}</b>\n━━━━━━━━━━━━━━━\nوضعیت: {t[1]}\nشرکت‌کنندگان: {len(pl)}/{t[4]}\nورودیه: {t[2]} | جایزه: {t[3]}\n" +
+                   (f"شروع: {datetime.fromtimestamp(t[6], _tehran_tz()).strftime('%Y/%m/%d %H:%M')}" if t[6] else "شروع: با تکمیل ظرفیت یا دستی"),
+                   ([[B("▶️ شروع همین الان", callback_data=f"a:trnstart:{t[0]}")]] if t[1] == "reg" else []) + [[B("🛑 لغو و برگشت ورودیه", callback_data=f"a:trncancel:{t[0]}")]] + bk("a:cat:games")); return True
+    if a == "trnnew":
+        if tn_current(): await q.answer("یک تورنمنت فعال است.", show_alert=True); return True
+        ask(ctx, "trnnew"); await show(update, "🏟 <b>ساخت تورنمنت</b>\nبفرستید: <code>ورودیه جایزه ظرفیت [شروع]</code>\nمثال: <code>100 500 8</code> یا با زمان شروع: <code>100 500 8 2 ساعت</code>\nظرفیت: ۴، ۸، ۱۶ یا ۳۲", bk("a:trn")); return True
+    if a == "trnstart":
+        await q.answer("⏳ در حال برگزاری…"); asyncio.create_task(tn_run(ctx.bot, int(p[2]))); await show(update, "▶️ تورنمنت شروع شد؛ نتایج به بازیکنان و کانال ارسال می‌شود.", bk("a:trn")); return True
+    if a == "trncancel":
+        await q.answer("لغو شد" if tn_cancel(int(p[2])) else "امکان لغو نیست", show_alert=True); await show(update, "🏟 تورنمنت لغو شد.", bk("a:cat:games")); return True
+    if a == "sbc":
+        rows = all_("SELECT id,text,send_at FROM sched_msgs WHERE done=0 ORDER BY send_at LIMIT 10")
+        await show(update, "⏰ <b>پیام زمان‌بندی‌شده</b>\n━━━━━━━━━━━━━━━\nارسال همگانی به همهٔ کاربران در زمان مشخص.\n" + f"قالب رسمی «تیم ققنوس»: <b>{'روشن' if get_setting('bc_official') != '0' else 'خاموش'}</b>\n\n" +
+                   ("\n".join(f"#{r[0]} | {datetime.fromtimestamp(r[2], _tehran_tz()).strftime('%m/%d %H:%M')} | {esc(r[1][:30])}" for r in rows) or "موردی در صف نیست."),
+                   [[B("➕ زمان‌بندی پیام جدید", callback_data="a:sbcl")], [B("🔁 قالب رسمی روشن/خاموش", callback_data="a:bcoff")]] + [[B(f"🗑 حذف #{r[0]}", callback_data=f"a:sbcdel:{r[0]}")] for r in rows] + bk("a:cat:comm")); return True
+    if a == "sbcl": ask(ctx, "sbc_text"); await show(update, "✍️ متن پیام را بفرستید:", bk("a:sbc")); return True
+    if a == "sbcdel": dbq("DELETE FROM sched_msgs WHERE id=?", (int(p[2]),)); await show(update, "🗑 حذف شد.", bk("a:sbc")); return True
+    return False
+
+
+async def comp_admin_text(update, ctx, key, pl, text, me):
+    ok = lambda t, kb=None: say(update, t, kb or bk())
+    if key == "trnnew":
+        parts = dig(text).split()
+        try: fee, prize, size = int(parts[0]), int(parts[1]), int(parts[2])
+        except Exception: await ok("❌ قالب نادرست. مثال: <code>100 500 8</code>"); return True
+        st = 0
+        if len(parts) > 3:
+            mins = parse_duration(" ".join(parts[3:]))
+            if not mins: await ok("❌ زمان شروع نامعتبر."); return True
+            st = time.time() + mins * 60
+        tid = tn_create(fee, prize, size, st)
+        await ok(f"✅ تورنمنت #{tid} ساخته شد." if tid else "⚠️ یک تورنمنت فعال وجود دارد.", bk("a:trn")); return True
+    if key == "sbc_text":
+        ask(ctx, "sbc_time", t=text); await ok("⏰ زمان ارسال را بفرستید: ساعت تهران مثل <code>21:30</code> (امروز/فردا) یا فاصله مثل <code>2 ساعت</code>:", bk("a:sbc")); return True
+    if key == "sbc_time":
+        t = dig(text).strip(); m = re.match(r"^(\d{1,2}):(\d{2})$", t); now = datetime.now(_tehran_tz())
+        if m:
+            at = now.replace(hour=int(m.group(1)) % 24, minute=int(m.group(2)) % 60, second=0, microsecond=0)
+            if at <= now: at += _td(days=1)
+            ts = at.timestamp()
+        else:
+            mins = parse_duration(t)
+            if not mins: await ok("❌ زمان نامعتبر."); return True
+            ts = time.time() + mins * 60
+        c = dbq("INSERT INTO sched_msgs (text,send_at,done) VALUES (?,?,0)", (pl["t"], ts))
+        await ok(f"✅ پیام #{c.lastrowid} برای {datetime.fromtimestamp(ts, _tehran_tz()).strftime('%Y/%m/%d %H:%M')} زمان‌بندی شد.", bk("a:sbc")); return True
+    return False
+
+
 # ---------------------------------------------------------------- روتر کالبک
 async def handle(update, ctx, d):
     q = update.callback_query; me = update.effective_user.id; p = d.split(":"); a = p[1]
     ctx.user_data["await"] = None
+    if a in PAID_A and await paid_admin(update, ctx, a, p, me): return
+    if a in COMP_A and await comp_admin(update, ctx, a, p, me): return
 
     if a == "main": await show(update, stats_text(), kb_main()); return
     if a == "cat":
@@ -5221,13 +6508,25 @@ async def handle(update, ctx, d):
 
     # ---------- بکاپ
     if a == "backup":
-        await show(update, "💾 <b>بکاپ و خروجی</b>", [[B("🗄 بکاپ دیتابیس", callback_data="a:bkdb"), B("👥 خروجی کاربران CSV", callback_data="a:csvu")],
-                                                    [B("🧾 خروجی تراکنش‌ها CSV", callback_data="a:csvt")]] + bk()); return
+        ab = get_setting("auto_backup") != "0"
+        await show(update, f"💾 <b>بکاپ و بازگردانی</b>\n\n📁 پوشهٔ دیتا: <code>{esc(DATA_DIR)}</code>\n🔁 بکاپ خودکار: <b>{'روشن' if ab else 'خاموش'}</b> (هر {get_int('backup_hours', 24)} ساعت)\n\nبکاپ شامل دیتابیس (کاربران، سکه، تنظیمات پنل) و سشن‌های سلف است؛ فقط برای ادمین ارسال می‌شود.",
+                   [[B("🗄 بکاپ کامل (zip)", callback_data="a:bkdb"), B("📥 بازگردانی از بکاپ", callback_data="a:restore")],
+                    [B(f"{'🟢' if ab else '🔴'} بکاپ خودکار", callback_data="a:abk"), B("⏱ فاصلهٔ بکاپ (ساعت)", callback_data="a:num:sys:setting:backup_hours")],
+                    [B("👥 خروجی کاربران CSV", callback_data="a:csvu"), B("🧾 خروجی تراکنش‌ها CSV", callback_data="a:csvt")],
+                    [B("🪲 خطاهای ثبت‌شده", callback_data="a:errs"), B("💬 لاگ پیام گروه‌ها", callback_data="a:glog")]] + bk()); return
+    if a == "abk":
+        set_setting("auto_backup", "0" if get_setting("auto_backup") != "0" else "1"); await handle(update, ctx, "a:backup"); return
+    if a == "restore":
+        ask(ctx, "restore")
+        await show(update, "📥 <b>بازگردانی از بکاپ</b>\n\nفایل بکاپ را همین‌جا بفرستید:\n• فایل <code>.db</code> قدیمی (بکاپ نسخه‌های قبل)\n• یا فایل <code>.zip</code> بکاپ جدید (دیتابیس + سشن‌ها)\n\n⚠️ قبل از بازگردانی خودکار یک بکاپ ایمنی ساخته می‌شود و کاربران/سکه/تنظیمات فعلی با محتوای فایل جایگزین می‌شوند.", bk("a:backup")); return
+    if a == "errs":
+        rows = all_("SELECT ts,place,msg FROM err_log ORDER BY id DESC LIMIT 15")
+        t = "🪲 <b>آخرین خطاها</b>\n\n" + ("\n".join(f"• {datetime.fromtimestamp(r[0]).strftime('%m/%d %H:%M')} [{esc(r[1])}] {esc(r[2][:120])}" for r in rows) if rows else "خطایی ثبت نشده 🎉")
+        await show(update, t, [[B("🧹 پاک کردن", callback_data="a:errclr")]] + bk("a:backup")); return
+    if a == "errclr": dbq("DELETE FROM err_log"); await q.answer("پاک شد"); await show(update, "🪲 لیست خطاها پاک شد.", bk("a:backup")); return
     if a == "bkdb":
         try:
-            db.commit(); dst = f"backup_{datetime.now().strftime('%Y%m%d_%H%M')}.db"; src = sqlite3.connect(dst); db.backup(src); src.close()
-            with open(dst, "rb") as f: await ctx.bot.send_document(me, f, caption="🗄 بکاپ دیتابیس")
-            os.remove(dst)
+            await q.answer("⏳ در حال ساخت بکاپ…"); await send_backup(ctx.bot)
         except Exception as e: await q.answer(f"خطا: {e}"[:190], show_alert=True)
         return
     if a in ("csvu", "csvt"):
@@ -5280,6 +6579,8 @@ async def handle_text(update, ctx, aw, text):
     me = update.effective_user.id; key = aw[4:]; pl = ctx.user_data.get("adm", {}) or {}
     ctx.user_data["await"] = None
     ok = lambda t, kb=None: say(update, t, kb or bk())
+    if key in ("rcno", "rcamt", "twop", "sred") and await paid_admin_text(update, ctx, key, pl, text, me): return True
+    if key in ("trnnew", "sbc_text", "sbc_time") and await comp_admin_text(update, ctx, key, pl, text, me): return True
 
     if key == "find":
         t = dig(text.strip().lstrip("@"))
@@ -5343,7 +6644,8 @@ async def handle_text(update, ctx, aw, text):
     if key == "num":
         grp, k = pl["grp"], pl["k"]; kind, name = k.split(":"); v = text.strip()
         if name == "bet_tie_pct": await ok("ℹ️ شانس مساوی خودکار = ۱۰۰ − (برد + باخت)."); return True
-        if kind == "setting" and name in ("force_channel", "ai_api_key", "ai_base_url", "ai_model"): v = "" if v == "-" else v
+        if kind == "setting" and name in ("force_channel", "ai_api_key", "ai_base_url", "ai_model", "card_name", "card_number", "gw_merchant", "gw_callback", "league_channel", "ai_system"):
+            v = "" if v == "-" else (dig(v).replace(" ", "") if name == "card_number" else v)
         else:
             try: v = int(dig(v))
             except Exception: await ok("❌ عدد معتبر بفرست."); return True
@@ -5380,7 +6682,7 @@ async def handle_text(update, ctx, aw, text):
         ids = [r[0] for r in all_(q)]; m = await say(update, f"⏳ در حال ارسال به {len(ids)} نفر...")
         okc = fail = 0
         for i, uid in enumerate(ids):
-            try: await ctx.bot.send_message(uid, text, parse_mode=H); okc += 1
+            try: await ctx.bot.send_message(uid, official_wrap(text), parse_mode=H); okc += 1
             except Exception: fail += 1
             if i % 20 == 19: await asyncio.sleep(1)
         log_admin(me, "broadcast", who, {"ok": okc, "fail": fail})
@@ -5470,7 +6772,9 @@ def wrap_kb(kb, owner):
     return out
 
 
-def back(cb="m:main"): return [[B("🔙 بازگشت", callback_data=cb)]]
+def back(cb="m:main"):
+    if cb == "m:main" and _INLINE.get(): cb = "sp:root"          # پنل inline (سلف): بازگشت به پنل سلف
+    return [[B("🔙 بازگشت", callback_data=cb)]]
 
 
 async def edit_q(q, text, kb=None, pm=H):
@@ -5504,7 +6808,6 @@ def kb_start(uid=None):
     return ([[B("🛡 پنل ادمین", callback_data="a:main")]] if uid and is_admin(uid) else []) + [
         [B("🛒 خرید اشتراک سلف", callback_data="st:buy")],
         [B("💼 کیف پول", callback_data="st:wallet"), B("🎁 رفرال", callback_data="st:ref")],
-        [B("🧪 تست رایگان", callback_data="st:trial"), B("🎰 شرطبندی", callback_data="m:games")],
         [B("💬 ثبت رضایت", callback_data="st:feedback"), B("📩 پشتیبانی", callback_data="st:support")],
         [B("📢 کانال ما", callback_data="st:channel"), B("👻 سلف من", callback_data="m:self")],
         [B("❓ سلف چیست؟", callback_data="st:selfinfo"), B("📜 قوانین", callback_data="st:rules")],
@@ -5512,6 +6815,15 @@ def kb_start(uid=None):
 
 
 def kb_main(uid):
+    if paid_mode():
+        kb = [[B("💼 کیف پول", callback_data="st:wallet"), B("🛒 خرید اشتراک", callback_data="st:buy")],
+              [B("👻 سلف من", callback_data="m:hub:self"), B("👥 روابط و امنیت", callback_data="m:hub:rel")],
+              [B("🛠 ابزارها", callback_data="m:tools"), B("📜 دستورها", callback_data="m:commands")],
+              [B("🤖 هوش مصنوعی", callback_data="ai:start"), B("🎁 دعوت دوستان", callback_data="st:ref")],
+              [B("📩 پشتیبانی", callback_data="st:support"), B("📢 کانال", callback_data="st:channel")],
+              [B("⚙️ تنظیمات", callback_data="m:settings"), B("❌ بستن", callback_data="m:close")]]
+        if is_admin(uid): kb.insert(0, [B("🛡 پنل ادمین", callback_data="a:main")])
+        return kb
     kb = [
         [B("👤 حساب من", callback_data="m:hub:acct"), B("👻 سلف من", callback_data="m:hub:self")],
         [B("👥 روابط و امنیت", callback_data="m:hub:rel"), B("🎮 بازی‌ها", callback_data="m:games")],
@@ -5536,6 +6848,8 @@ HUBS = {
 
 def kb_hub(key):
     title, items = HUBS[key]; kb, row = [], []
+    if paid_mode() and key == "acct":
+        items = [("💼 کیف پول", "st:wallet"), ("🛒 خرید اشتراک", "st:buy"), ("🎁 دعوت دوستان", "st:ref"), ("👻 وضعیت سلف", "m:self")]
     for t, cb in items:
         row.append(B(t, callback_data=cb))
         if len(row) == 2: kb.append(row); row = []
@@ -5543,24 +6857,26 @@ def kb_hub(key):
     return title, kb + back("m:main")
 
 
-_RKL = [("silence", "🔇 سکوت"), ("relation", "⚔️ دشمن/دوست/رفیق"), ("deleted", "🗑 پیام حذف‌شده"), ("pvlock", "🔒 قفل پی‌وی"), ("badword", "🚫 کلمه‌ی نامناسب"), ("assistant", "🤖 دستیار"), ("newpv", "💬 پی‌وی جدید"), ("game", "🎰 شرط/انتقال/دوئل"), ("expiry", "⏰ انقضای سلف"), ("error", "⚠️ خطاها"), ("lock", "🛡 قفل گروه"), ("remind", "🔔 یادآور و زمان‌بندی")]
+_RKL = [("silence", "🔇 سکوت"), ("relation", "⚔️ دشمن/دوست/رفیق"), ("deleted", "🗑 پیام حذف‌شده"), ("pvlock", "🔒 قفل پی‌وی"), ("badword", "🚫 کلمه‌ی نامناسب"), ("assistant", "🤖 دستیار"), ("newpv", "💬 پی‌وی جدید"), ("game", "🎰 شرط/انتقال/دوئل"), ("expiry", "⏰ انقضای سلف"), ("error", "⚠️ خطاها"), ("lock", "🛡 قفل گروه"), ("remind", "🔔 یادآور و زمان‌بندی"), ("edited", "✏️ ویرایش پیام‌ها"), ("mention", "📌 منشن‌ها و ریپلای‌ها"), ("member", "👥 ورود/خروج اعضا"), ("cmdlog", "🧾 دستورهای اجراشده"), ("newpost", "📣 پست جدید کانال‌ها")]
+_RP_OFF = {"edited", "mention", "member", "cmdlog", "newpost"}
 SWITCHES = [
     ("clock_name", "🕒 ساعت در نام"), ("self_on", "👻 سلف"), ("always_online", "📶 همیشه آنلاین"),
-    ("clock_bio", "🕒 ساعت در بیو"), ("auto_seen_pv", "👁 سین خودکار پیوی"), ("random_channel", "📺 کانال تصادفی پروفایل"),
+    ("clock_bio", "🕒 ساعت در بیو"), ("auto_seen_pv", "👁 سین خودکار پیوی"), 
     ("auto_seen_channel", "👁 سین خودکار کانال"), ("auto_seen_group", "👁 سین خودکار گروه"),
     ("auto_reply_offline", "💬 جواب خودکار آفلاین"), ("auto_reply_manual", "⚡ جواب خودکار دستی"),
     ("auto_reply_smart", "🤖 جواب خودکار هوشمند"), ("reply_to_reply", "↩️ پاسخ به تگ و ریپلای"),
-    ("save_deleted", "🗑 ذخیره پیام پاک‌شده"), ("auto_commenter", "💭 کامنت‌گذار خودکار"),
-    ("save_story", "📸 ذخیره استوری مخاطبین"), ("save_timed", "⏱ ذخیره زمان‌دارها"), ("auto_correct", "✏️ تصحیح خودکار"),
+    ("save_deleted", "🗑 ذخیره پیام پاک‌شده"), 
+    
     ("bad_words", "🚫 ضد فحش"), ("react_enemy", "😠 واکنش به دشمنان"), ("react_friend", "😊 واکنش به دوستان"),
     ("reply_friend", "💛 جواب به دوستان"), ("react_rafigh", "😎 واکنش به رفیق‌ها"), ("reply_rafigh", "🤝 جواب به رفیق‌ها"),
-    ("reply_enemy", "⚔️ جواب به دشمنان"), ("tatchi_send", "📣 تبچی ارسال خودکار"),
+    ("reply_enemy", "⚔️ جواب به دشمنان"), 
     ("assistant", "🤖 دستیار پی‌وی (وقتی آنلاین نیستم)"), ("learn", "🧠 یادگیری سبک نوشتن من"),
+    ("signature", "✍️ امضای خودکار"), ("tone_detect", "🎭 تشخیص لحن پیام‌ها"),
 ] + [("rp_" + _k, "📋 گزارش: " + _l) for _k, _l in _RKL]
 SW_READY = {"clock_name", "self_on", "always_online", "clock_bio", "auto_seen_pv", "auto_seen_channel", "auto_seen_group",
             "auto_reply_offline", "auto_reply_manual", "auto_reply_smart", "reply_to_reply", "bad_words", "react_enemy",
-            "react_friend", "react_rafigh", "reply_friend", "reply_rafigh", "reply_enemy", "assistant", "learn", "save_deleted"} | {"rp_" + _k for _k, _ in _RKL}
-SW_DEFAULT_ON = {"bad_words", "auto_reply_manual", "reply_enemy", "reply_friend", "reply_rafigh"} | {"rp_" + _k for _k, _ in _RKL}
+            "react_friend", "react_rafigh", "reply_friend", "reply_rafigh", "reply_enemy", "assistant", "learn", "save_deleted", "signature", "tone_detect"} | {"rp_" + _k for _k, _ in _RKL}
+SW_DEFAULT_ON = {"bad_words", "auto_reply_manual", "reply_enemy", "reply_friend", "reply_rafigh"} | {"rp_" + _k for _k, _ in _RKL if _k not in _RP_OFF}
 
 
 def sw_state(uid, k): return sw(uid, k, 1 if k in SW_DEFAULT_ON else 0)
@@ -5690,7 +7006,7 @@ def feat_off(k, inverse=False):
 
 # ============================================================ دستورهای ربات
 async def cmd_start(update, ctx):
-    uid = update.effective_user.id
+    uid = update.effective_user.id; texts.cur_uid.set(uid)
     p = (update.message.text or "").split(); ref = 0
     if len(p) > 1 and p[1].startswith("ref_"):
         try: ref = int(p[1][4:])
@@ -5703,12 +7019,17 @@ async def cmd_start(update, ctx):
         cr = one("SELECT created_at FROM users WHERE user_id=?", (uid,))
         if cr and time.time() - (cr[0] or 0) < 900: apply_referral(uid, ref)
     if not await gate(update, ctx): return
-    await reply(update, texts.render("start", **tvars(uid, update.effective_user.first_name)), kb_start(uid))
+    await reply(update, start_text(uid, update.effective_user.first_name), kb_start(uid))
+
+
+def start_text(uid, name=""):
+    if paid_mode(): return texts.render("pay_start", name=esc(name or "کاربر"), **pay_vars(uid))
+    return texts.render("start", **tvars(uid, name))
 
 
 async def render_main(update, ctx):
     uid = update.effective_user.id
-    text = texts.render("main", **tvars(uid, update.effective_user.first_name))
+    text = start_text(uid, update.effective_user.first_name) if paid_mode() else texts.render("main", **tvars(uid, update.effective_user.first_name))
     if update.callback_query: await edit_q(update.callback_query, text, kb_main(uid))
     else: await reply(update, text, kb_main(uid))
 
@@ -5774,6 +7095,7 @@ def mention(u): return f'<a href="tg://user?id={u.id}">{esc(u.first_name or "ک�
 async def group_handle(update, ctx, text):
     """توی گروه ربات فقط به پیام‌هایی که با «ققنوس» شروع بشن جواب می‌ده (با ریپلای یا بدون ریپلای) و فقط متن ساده می‌فرسته"""
     m = update.effective_message; u = update.effective_user; uid = u.id
+    if paid_mode(): return                           # در حالت اشتراکی بازی/سکه نداریم
     parts = text.strip().split()
     if len(parts) < 1: return
     if parts[0].strip("،,:!؟?").replace("ٔ", "") not in ("ققنوس", "ققنوس‌", "qoqnoos", "Qoqnoos"): return
@@ -5781,6 +7103,12 @@ async def group_handle(update, ctx, text):
     if len(parts) < 2:
         await m.reply_text("🦅 ققنوس در خدمت شماست.\nدستورها: «ققنوس شرطبندی 100» ، «ققنوس موجودی» ، «ققنوس انتقال 50» (با ریپلای)."); return
     head = parts[1].lower(); args = parts[2:]
+    if head in ("بمب", "پاس"):
+        if now_ok := (get_user(uid) or head == "بمب"):
+            tgt = m.reply_to_message.from_user.id if (m.reply_to_message and m.reply_to_message.from_user) else None
+            r = await group_bomb_cmd(ctx.bot, m, u, update.effective_chat.id, head, tgt)
+            if r: await m.reply_text(r, parse_mode=H)
+        return
     if head in ("bet", "شرطبندی", "شرط"): kind = "bet"
     elif head in ("transfer", "انتقال"): kind = "transfer"
     elif head in ("موجودی", "balance", "سکه"): kind = "balance"
@@ -6072,6 +7400,11 @@ def du_head(d):
 def du_finish(gid, winner, why=""):
     d = DUEL[gid]; d["done"] = True; d["st"] = "done"
     fee, tw, tl = duel_escrow_close(gid, winner)
+    try:
+        if winner is not None and get_setting("chan_duel_post") != "0" and d["amt"] >= get_int("chan_duel_min", 1000):
+            wn = d["an"] if winner == d["a"] else d["bn"]; ln = d["bn"] if winner == d["a"] else d["an"]
+            chan_post(f"⚔️ <b>دوئل زنده | ققنوس</b>\n\n • برنده: {html.escape(str(wn))}\n • بازنده: {html.escape(str(ln))}\n • مبلغ: {fa(d['amt'])} سکه")
+    except Exception as e: log.debug(f"duel chan: {e}")
     if winner is None: res = "🤝 <b>مساوی شد؛ مبلغ به هر دو نفر برگشت.</b>"
     else:
         wn = d["an"] if winner == d["a"] else d["bn"]; ln = d["bn"] if winner == d["a"] else d["an"]
@@ -6212,10 +7545,9 @@ async def on_inline(update, ctx):
         await iq.answer([InlineQueryResultArticle(id=f"dz{gid}", title="❌⭕ بازی دوز", description="شروع بازی دوز توی همین چت",
                          input_message_content=InputTextMessageContent(t, parse_mode=H), reply_markup=KM(kb))], cache_time=0, is_personal=True); return
     if session_active(uid) and not is_banned(uid):
-        text = texts.render("main", **tvars(uid, iq.from_user.first_name))
-        res = InlineQueryResultArticle(id=f"panel{uid}", title="🦅 پنل سلف", description="باز کردن پنل شیشه‌ای",
-                                       input_message_content=InputTextMessageContent(text, parse_mode=H),
-                                       reply_markup=KM(wrap_kb(kb_main(uid), uid)))
+        res = InlineQueryResultArticle(id=f"panel{uid}", title="🦅 پنل سلف", description="باز کردن پنل سلف",
+                                       input_message_content=InputTextMessageContent(sp_root_text(uid), parse_mode=H),
+                                       reply_markup=KM(wrap_kb(sp_root_kb(uid), uid)))
     else:
         res = InlineQueryResultArticle(id="na", title="⛔ سلف فعال نیست", description="اول از ربات سلف رو فعال کن",
                                        input_message_content=InputTextMessageContent("⛔ سلف این اکانت فعال نیست."))
@@ -6225,7 +7557,7 @@ async def on_inline(update, ctx):
 # ============================================================ ورود به سلف
 async def activation_cost(uid):
     g = one("SELECT minutes FROM self_grants WHERE user_id=?", (uid,))
-    if g or is_admin(uid): return 0, g
+    if g or is_admin(uid) or paid_mode(): return 0, g
     price, disc = apply_discount(uid, get_price("self_activate"))
     return price, None
 
@@ -6241,6 +7573,11 @@ async def complete_activation(uid, phone):
     g = one("SELECT minutes FROM self_grants WHERE user_id=?", (uid,))
     if g:
         minutes = g[0]; dbq("DELETE FROM self_grants WHERE user_id=?", (uid,)); note = "🎁 هدیه‌ی ادمین"
+    elif paid_mode():
+        if not is_admin(uid):
+            await disconnect_self(uid, logout=True)
+            return "⚠️ برای فعال‌سازی سلف ابتدا باید اشتراک تهیه کنید (🛒 خرید اشتراک)."
+        minutes = get_int("self_default_minutes", 1440); note = "👑 ادمین"
     else:
         price, disc = apply_discount(uid, get_price("self_activate"))
         if not spend_credits(uid, price):
@@ -6252,7 +7589,7 @@ async def complete_activation(uid, phone):
     set_self_session(uid, phone, minutes); await setup_self_handlers(uid)
     log_event(uid, "self_activate", {"min": minutes, "phone": phone[-4:]})
     notify_admin(f"👻 <b>سلف جدید فعال شد</b>\n{user_label(uid)}\n⏳ {fmt_dur(minutes * 60)}", "notify_self")
-    return (f"✅ <b>ورود با موفقیت انجام شد.</b>\n👻 سلف فعال شد — مدت: <b>{fmt_dur(minutes * 60)}</b>\n{note}\n💰 موجودی: <b>{get_credits(uid)}</b>\n\n"
+    return (f"✅ <b>ورود با موفقیت انجام شد.</b>\n👻 سلف فعال شد — مدت: <b>{fmt_dur(minutes * 60)}</b>\n{note}\n💰 موجودی: <b>{fmt_toman(tw_get(uid)) if paid_mode() else get_credits(uid)}</b>\n\n"
             f"🛠 توی هر چتی «<code>.پنل</code>» بنویس تا پنل باز بشه.  |  «<code>.help</code>» لیست دستورها")
 
 
@@ -6286,6 +7623,8 @@ def self_menu_text(uid):
     else:
         t = ("👻 <b>سلف من</b>\n━━━━━━━━━━━━━━━\nسلف فعال نیست.\n"
              f"💵 فعال‌سازی: <b>{get_price('self_activate')}</b> سکه | تمدید هر روز: <b>{get_price('self_per_day')}</b>")
+    if paid_mode() and not session_active(uid):
+        t = "👻 <b>سلف من</b>\n━━━━━━━━━━━━━━━\nسلف فعال نیست.\n🛒 برای فعال‌سازی، از «خرید اشتراک» یک پلن تهیه کنید."
     if g: t += f"\n\n🎁 ادمین <b>{fmt_dur(g[0] * 60)}</b> سلف برات هدیه کرده! «فعال‌سازی» رو بزن، سکه‌ای کم نمی‌شه."
     return t
 
@@ -6365,6 +7704,8 @@ def cmd_cat_view(ci, pg):
 
 GAMES_KB = [
     [B("🎰 شرطبندی توپ رنگی", callback_data="bet:menu")],
+    [B("🏟 تورنمنت", callback_data="tn:menu"), B("🛡 تیم", callback_data="tm:menu")],
+    [B("🛒 بازارچه", callback_data="bz:menu"), B("🪪 کارت پروفایل", callback_data="pf:card")],
     [B("🎰 اسلات", callback_data="f:slot"), B("🎲 تاس", callback_data="f:dice")],
     [B("🪙 شیر یا خط", callback_data="f:coin"), B("✊ سنگ‌کاغذ‌قیچی", callback_data="f:rps")],
     [B("🔢 حدس عدد", callback_data="f:guess"), B("🎱 توپ جادویی", callback_data="f:8ball")],
@@ -6419,7 +7760,12 @@ SOON_TOOLS = ["🎞 تنظیمات گیف", "🎵 یافتن آهنگ", "🖼 ج
 # ============================================================ روتر کالبک
 async def cb_router(update, ctx):
     q = update.callback_query; d = q.data or ""; uid = q.from_user.id
+    texts.cur_uid.set(uid)
     token = None
+    if paid_mode() and d.startswith(("dz:", "du:", "gb:")):
+        try: await q.answer("این بخش در حالت اشتراکی فعال نیست.", show_alert=True)
+        except Exception: pass
+        return
     if d.startswith("dz:"):
         await dz_cb(q, d); return
     if d.startswith("du:"):
@@ -6470,6 +7816,275 @@ async def cb_router(update, ctx):
         _CTX.reset(t2)
 
 
+# ============================================================ پنل سلف (چندصفحه‌ای)
+SP_PAGES = {
+    "look": ("🎨 ظاهر و پروفایل", ["clock_name", "clock_bio", "always_online", "signature"],
+             [("🎨 فونت‌ها", "m:font"), ("⚙️ ایموجی، نقل‌قول و بولد", "m:settings")]),
+    "reply": ("💬 پاسخ‌ها", ["auto_reply_offline", "auto_reply_manual", "auto_reply_smart", "reply_to_reply"],
+              [("🌙 تنظیم پاسخ آفلاین", "m:autoreply"), ("⚡ پاسخ سریع", "m:quickreply"), ("📋 مدیریت تسک", "m:tasks")]),
+    "assist": ("🤖 دستیار و هوش مصنوعی", ["assistant", "learn", "tone_detect"], [("🤖 چت با هوش مصنوعی", "ai:start")]),
+    "rel": ("👥 روابط", ["reply_enemy", "react_enemy", "reply_friend", "react_friend", "reply_rafigh", "react_rafigh"],
+            [("🔇 سکوت", "m:silence"), ("⚔️ دشمن‌ها", "m:enemies"), ("🤝 رفیق‌ها", "m:rafighs"), ("💛 دوست‌ها", "m:friends")]),
+    "sec": ("🔐 امنیت و حریم", ["bad_words", "save_deleted", "auto_seen_pv", "auto_seen_group", "auto_seen_channel"], [("🔒 قفل‌های پی‌وی", "m:pvlock")]),
+    "rep": ("📋 گزارش‌ها", ["rp_" + k for k, _ in _RKL], []),
+}
+
+
+def sp_root_kb(uid):
+    kb = [[B(SP_PAGES[k][0], callback_data=f"sp:{k}") for k in ks] for ks in (("look", "reply"), ("assist", "rel"), ("sec", "rep"))]
+    kb += [[B("🛠 ابزارها", callback_data="m:tools"), B("📜 دستورها", callback_data="m:commands")],
+           [B("👻 وضعیت سلف", callback_data="m:self"), B("🔀 همهٔ سوئیچ‌ها", callback_data="m:switches")],
+           [B("❌ بستن", callback_data="m:close")]]
+    return kb
+
+
+def sp_root_text(uid):
+    s = get_session(uid)
+    st = f"🟢 فعال ({fmt_dur(s[4] - time.time())} مانده)" if session_active(uid) else "⚪ غیرفعال"
+    return f"🦅 <b>پنل سلف | ققنوس</b>\n\n👻 وضعیت\n • سلف: {st}\n • حالت: {'روشن' if uid not in self_paused else 'خاموش (.روشن)'}\n\nبخش موردنظر را انتخاب کنید."
+
+
+def sp_page(uid, key):
+    title, sws, links = SP_PAGES[key]; kb, row = [], []
+    for k in sws:
+        lab = dict(SWITCHES).get(k, k)
+        row.append(B(f"{'✅' if sw_state(uid, k) else '❌'} {lab}", callback_data=f"sws:{key}:{k}"))
+        if len(row) == 2: kb.append(row); row = []
+    if row: kb.append(row)
+    for i in range(0, len(links), 2): kb.append([B(t, callback_data=cb) for t, cb in links[i:i + 2]])
+    return f"<b>{title}</b>\n\n✅ روشن   ❌ خاموش\nروی هر مورد بزنید تا روشن/خاموش شود.", kb + [[B("🔙 بازگشت", callback_data="sp:root")]]
+
+
+# ============================================================ رقابت (کاربر)
+async def comp_cb(update, ctx, q, d, uid):
+    ud = ctx.user_data; ud["await"] = None; p = d.split(":"); k = p[0]; a = p[1] if len(p) > 1 else "menu"
+    if k == "pf":
+        await edit_q(q, profile_text(uid), back("m:games"))
+        bio = profile_card_png(uid)
+        if bio:
+            try: await ctx.bot.send_photo(uid, bio)
+            except Exception as e: log.debug(f"card send: {e}")
+        return True
+    if k == "tn":
+        t = tn_current()
+        if a == "join":
+            ok, r = tn_join(uid); await q.answer("✅ ثبت‌نام شدید" if ok else r, show_alert=not ok)
+        elif a == "leave":
+            await q.answer("✅ انصراف ثبت شد و ورودیه برگشت" if tn_leave(uid) else "امکان انصراف نیست", show_alert=True)
+        t = tn_current()
+        if not t:
+            await edit_q(q, "🏟 <b>تورنمنت | ققنوس</b>\n\nدر حال حاضر تورنمنت فعالی وجود ندارد. اعلام برگزاری از طریق کانال انجام می‌شود.", back("m:games")); return True
+        pl = tn_players(t[0]); mine = uid in pl
+        st = "ثبت‌نام باز" if t[1] == "reg" else "در حال برگزاری"
+        when = f"\n • شروع: {datetime.fromtimestamp(t[6], _tehran_tz()).strftime('%Y/%m/%d %H:%M')}" if t[6] else ""
+        txt = (f"🏟 <b>تورنمنت | ققنوس</b>\n\n📌 وضعیت: {st}\n • ظرفیت: {fa(len(pl))}/{fa(t[4])}\n • ورودیه: {fa(t[2])} سکه\n • جایزه: {fa(t[3])} سکه + مجموع ورودیه‌ها{when}\n"
+               "• شیوهٔ برگزاری: قرعه‌کشی و مسابقهٔ تاس خودکار حذفی\n\n" + ("✅ شما ثبت‌نام کرده‌اید." if mine else "شما ثبت‌نام نکرده‌اید."))
+        kb = []
+        if t[1] == "reg": kb.append([B("❌ انصراف", callback_data="tn:leave")] if mine else [B("✅ ثبت‌نام", callback_data="tn:join")])
+        await edit_q(q, txt, kb + back("m:games")); return True
+    if k == "tm":
+        tmm = team_of(uid)
+        if a == "create": ud["await"] = "team_name"; await edit_q(q, f"🛡 نام تیم (۳ تا ۲۴ حرف) را بفرستید:" + (f"\nهزینهٔ ساخت: {get_int('team_create_fee', 0)} سکه" if get_int("team_create_fee", 0) else ""), back("tm:menu")); return True
+        if a == "leave": ok, r = team_leave(uid); await q.answer("✅ از تیم خارج شدید" if ok else r, show_alert=True); tmm = team_of(uid)
+        if a == "join":
+            ok, r = team_join(uid, int(p[2])); await q.answer(f"✅ به تیم {r} پیوستید" if ok else r, show_alert=True); tmm = team_of(uid)
+        if a == "list":
+            rows = all_("SELECT id,name,(SELECT COUNT(*) FROM team_members WHERE team_id=teams.id) c FROM teams ORDER BY points DESC LIMIT 10")
+            await edit_q(q, "🛡 <b>تیم‌ها</b>\n\nبرای پیوستن روی تیم بزنید:", [[B(f"{n} ({fa(c)} نفر)", callback_data=f"tm:join:{i}")] for i, n, c in rows] + back("tm:menu")); return True
+        if a == "top":
+            rows = team_top(10)
+            await edit_q(q, "🏆 <b>رتبه‌بندی تیم‌های هفته</b>\n\n" + ("\n".join(f" {i}. {esc(n)} — {fa(pt)} امتیاز ({fa(c)} نفر)" for i, (_, n, pt, c) in enumerate(rows, 1)) or "هنوز امتیازی ثبت نشده."), back("tm:menu")); return True
+        if tmm:
+            mem = all_("SELECT user_id FROM team_members WHERE team_id=?", (tmm[0],)); pts = one("SELECT points,week_points FROM teams WHERE id=?", (tmm[0],))
+            txt = f"🛡 <b>تیم {esc(tmm[1])}</b>\n\n • اعضا: {fa(len(mem))}\n • امتیاز کل: {fa(pts[0])}\n • امتیاز هفته: {fa(pts[1])}\n\n" + "\n".join(f" • {user_label(m_[0])}" for m_ in mem[:12])
+            kb = [[B("🏆 رتبه‌بندی", callback_data="tm:top"), B("🚪 خروج از تیم", callback_data="tm:leave")]]
+        else:
+            txt = "🛡 <b>تیم | ققنوس</b>\n\nشما عضو تیمی نیستید. هر برد دوئل، یک امتیاز برای تیم شما است و تیم‌های برتر هفته جایزه می‌گیرند."
+            kb = [[B("➕ ساخت تیم", callback_data="tm:create"), B("📋 پیوستن", callback_data="tm:list")], [B("🏆 رتبه‌بندی", callback_data="tm:top")]]
+        await edit_q(q, txt, kb + back("m:games")); return True
+    if k == "bz":
+        if a == "sell": ud["await"] = "bz_sell"; await edit_q(q, "🛒 برای فروش بنویسید: <code>تعداد_روز قیمت_به_سکه</code>\nمثال: <code>3 500</code>", back("bz:menu")); return True
+        if a == "buy":
+            ok, r = await bz_buy(uid, int(p[2])); await q.answer(("✅ " if ok else "⚠️ ") + r, show_alert=True)
+        if a == "cancel":
+            await q.answer("✅ آگهی لغو و روزها برگشت" if await bz_cancel(uid, int(p[2])) else "امکان لغو نیست", show_alert=True)
+        rows = all_("SELECT id,seller_id,qty,price FROM bazaar WHERE status='open' ORDER BY id DESC LIMIT 10")
+        kb = [[B(f"{fa(r[2])} روز | {fa(r[3])} سکه" + (" (آگهی من ✖️)" if r[1] == uid else ""), callback_data=(f"bz:cancel:{r[0]}" if r[1] == uid else f"bz:buy:{r[0]}"))] for r in rows]
+        await edit_q(q, f"🛒 <b>بازارچه | ققنوس</b>\n\nخرید و فروش روز سلف بین کاربران (کارمزد فروش: {fa(get_int('bazaar_fee_pct', 5))}٪).\nروز فروخته‌شده از اشتراک فروشنده کم و پس از خرید به خریدار اضافه می‌شود.\n\n💰 موجودی شما: {fa(get_credits(uid))} سکه",
+                   kb + [[B("➕ ثبت آگهی فروش", callback_data="bz:sell")]] + back("m:games")); return True
+    return False
+
+
+async def comp_text(update, ctx, aw, text):
+    uid = update.effective_user.id; ud = ctx.user_data
+    if aw == "team_name":
+        ud["await"] = None; ok, r = team_create(uid, text)
+        await reply(update, f"✅ تیم «{esc(text.strip()[:24])}» ساخته شد." if ok else f"⚠️ {esc(r)}", [[B("🛡 تیم من", callback_data="tm:menu")]]); return True
+    if aw == "bz_sell":
+        ud["await"] = None; parts = digits(text).split()
+        try: days, price = int(parts[0]), int(parts[1])
+        except Exception: await reply(update, "⚠️ قالب نادرست. مثال: <code>3 500</code>", back("bz:menu")); return True
+        ok, r = bz_list(uid, days, price)
+        await reply(update, f"✅ آگهی شمارهٔ {r} ثبت شد." if ok else f"⚠️ {esc(r)}", [[B("🛒 بازارچه", callback_data="bz:menu")]]); return True
+    return False
+
+
+# ============================================================ حالت پولی (سمت کاربر)
+PAY_BLOCKED = ("bet:", "w:", "lg:", "ms:", "du:", "dz:", "gb:", "tn:", "tm:", "bz:", "pf:")
+PAY_BLOCKED_EXACT = {"m:games", "m:lb", "m:stats"}
+PAY_BLOCKED_AW = {"redeem", "transfer", "bet_amt"}
+
+
+def pay_self_state(uid):
+    s = get_session(uid)
+    if session_active(uid): return f"🟢 فعال ({fmt_dur(s[4] - time.time())} مانده)"
+    g = one("SELECT minutes FROM self_grants WHERE user_id=?", (uid,))
+    if g: return f"🎁 آمادهٔ فعال‌سازی ({fmt_dur(g[0] * 60)})"
+    return "⚪ غیرفعال"
+
+
+def pay_vars(uid):
+    return {"bal": fmt_toman(tw_get(uid)), "self_state": pay_self_state(uid), "p30": fmt_toman(plan_price(30)), "p90": fmt_toman(plan_price(90)), "p180": fmt_toman(plan_price(180))}
+
+
+def kb_pay_methods():
+    rows = []
+    if get_setting("gw_enabled") == "1" and (get_setting("gw_merchant") or "").strip(): rows.append([B("🌐 پرداخت آنلاین", callback_data="pay:gw")])
+    if get_setting("card_enabled") != "0": rows.append([B("💳 کارت به کارت", callback_data="pay:card")])
+    return rows
+
+
+async def pay_cb(update, ctx, q, d, uid):
+    """کالبک‌های حالت پولی. True یعنی رسیدگی شد."""
+    if d in ("st:buy", "pay:plans"): d = "pay:plans"
+    elif d in ("st:wallet", "pay:wallet"): d = "pay:wallet"
+    elif d in ("st:ref", "pay:ref"): d = "pay:ref"
+    elif not d.startswith("pay:"): return False
+    ud = ctx.user_data; ud["await"] = None; p = d.split(":"); a = p[1]
+    if a == "wallet":
+        await edit_q(q, texts.render("pay_wallet", **pay_vars(uid)), [[B("➕ شارژ کیف پول", callback_data="pay:chg"), B("🛒 خرید اشتراک", callback_data="pay:plans")],
+                                                                    [B("📜 تراکنش‌ها", callback_data="pay:tx")]] + back("st:menu")); return True
+    if a == "tx":
+        rows = all_("SELECT kind,amount,created_at FROM wtx WHERE user_id=? ORDER BY id DESC LIMIT 15", (uid,))
+        names = {"charge_card": "شارژ کارت به کارت", "charge_gateway": "شارژ آنلاین", "buy_self": "خرید اشتراک", "admin_set": "تنظیم توسط ادمین", "admin_adjust": "اصلاح توسط ادمین"}
+        t = "🦅 <b>تراکنش‌ها | ققنوس</b>\n\n" + ("\n".join(f" • {'🟢' if r[1] > 0 else '🔴'} {names.get(r[0], esc(r[0]))}: {fmt_toman(abs(r[1]))} — {datetime.fromtimestamp(r[2] or 0).strftime('%m/%d %H:%M')}" for r in rows) if rows else "تراکنشی ثبت نشده است.")
+        await edit_q(q, t, back("pay:wallet")); return True
+    if a == "chg":
+        pre = [50000, 100000, 200000, 500000]; pre = [x for x in pre if pay_min() <= x <= pay_max()]
+        rows = [[B(fmt_toman(x), callback_data=f"pay:amt:{x}") for x in pre[i:i + 2]] for i in range(0, len(pre), 2)]
+        rows.append([B("✏️ مبلغ دلخواه", callback_data="pay:amt:custom")])
+        await edit_q(q, f"🦅 <b>شارژ کیف پول | ققنوس</b>\n\nمبلغ شارژ را انتخاب کنید.\n • حداقل: {fmt_toman(pay_min())}\n • حداکثر: {fmt_toman(pay_max())}", rows + back("pay:wallet")); return True
+    if a == "amt":
+        if p[2] == "custom":
+            ud["await"] = "pay_amt"; await edit_q(q, "✏️ مبلغ موردنظر را به تومان (فقط عدد) ارسال کنید:", back("pay:chg")); return True
+        try: amt = int(p[2])
+        except Exception: return True
+        await pay_pick_amount(q, ud, amt); return True
+    if a == "gw":
+        amt = ud.get("pay_amt")
+        if not amt: await edit_q(q, "مبلغ انتخاب نشده است.", back("pay:chg")); return True
+        if len(all_("SELECT 1 FROM receipts WHERE user_id=? AND status='pending' AND kind='gateway' AND created_at>?", (uid, time.time() - 1800))) >= 5:
+            await edit_q(q, "⚠️ تعداد تراکنش‌های باز شما زیاد است؛ ابتدا آن‌ها را بررسی کنید یا کمی صبر کنید.", back("pay:wallet")); return True
+        ok, url, rid = await gw_request(uid, amt)
+        if not ok: await edit_q(q, f"❌ {esc(url)}", back("pay:chg")); return True
+        await edit_q(q, f"🦅 <b>پرداخت آنلاین | ققنوس</b>\n\n • مبلغ: <b>{fmt_toman(amt)}</b>\n • شمارهٔ تراکنش: <code>{rid}</code>\n\nبعد از پرداخت، دکمهٔ «پرداخت کردم» را بزنید تا بررسی شود.",
+                     [[B("🌐 رفتن به درگاه پرداخت", url=url)], [B("✅ پرداخت کردم", callback_data=f"pay:chk:{rid}")]] + back("pay:wallet")); return True
+    if a == "chk":
+        try: rid = int(p[2])
+        except Exception: return True
+        st, msg = await gw_verify(rid, uid)
+        kb = back("pay:wallet") if st in ("ok", "already") else [[B("🔄 بررسی دوباره", callback_data=f"pay:chk:{rid}")]] + back("pay:wallet")
+        await edit_q(q, ("✅ " if st == "ok" else "ℹ️ ") + esc(msg) + (f"\n\n💰 موجودی: <b>{fmt_toman(tw_get(uid))}</b>" if st == "ok" else ""), kb); return True
+    if a == "card":
+        amt = ud.get("pay_amt")
+        if not amt: await edit_q(q, "مبلغ انتخاب نشده است.", back("pay:chg")); return True
+        await edit_q(q, texts.render("pay_card", amount=fmt_toman(amt), card_name=esc(get_setting("card_name")), card_number=esc(get_setting("card_number"))),
+                     [[B("📤 ارسال رسید", callback_data="pay:rcpt")]] + back("pay:chg")); return True
+    if a == "rcpt":
+        if not ud.get("pay_amt"): await edit_q(q, "مبلغ انتخاب نشده است.", back("pay:chg")); return True
+        if one("SELECT COUNT(*) FROM receipts WHERE user_id=? AND status='pending' AND kind='card'", (uid,))[0] >= 3:
+            await edit_q(q, "⚠️ شما ۳ رسید در انتظار بررسی دارید؛ لطفاً تا نتیجهٔ آن‌ها صبر کنید.", back("pay:wallet")); return True
+        ud["await"] = "rcpt_photo"; await edit_q(q, f"📤 تصویر رسید واریز <b>{fmt_toman(ud['pay_amt'])}</b> را ارسال کنید (به‌صورت عکس).", back("pay:card")); return True
+    if a == "plans":
+        rows = [[B(f"📦 {fa(dd)} روزه — {fmt_toman(plan_price(dd))}", callback_data=f"pay:buy:{dd}")] for dd in PLAN_DAYS]
+        rows.append([B("🏷 ثبت کد تخفیف", callback_data="pay:disc"), B("➕ شارژ کیف پول", callback_data="pay:chg")])
+        await edit_q(q, texts.render("pay_plans", **pay_vars(uid)) + (f"\n\n🏷 کد تخفیف فعال: <code>{esc(ud['pay_code'])}</code> ({fa(code_percent(ud['pay_code']) or 0)}٪)" if ud.get("pay_code") and code_percent(ud["pay_code"]) else ""), rows + back("st:menu")); return True
+    if a == "disc":
+        ud["await"] = "pay_disc"; await edit_q(q, "🏷 کد تخفیف را ارسال کنید:", back("pay:plans")); return True
+    if a == "buy":
+        try: days = int(p[2])
+        except Exception: return True
+        if days not in PLAN_DAYS: return True
+        price = plan_price(days); pc = code_percent(ud.get("pay_code")); final = max(0, price - price * pc // 100) if pc else price
+        await edit_q(q, f"🦅 <b>تأیید خرید | ققنوس</b>\n\n📦 اشتراک\n • مدت: {fa(days)} روز\n • قیمت: {fmt_toman(price)}" + (f"\n • تخفیف: {fa(pc)}٪" if pc else "") + f"\n • مبلغ نهایی: <b>{fmt_toman(final)}</b>\n\n💰 موجودی شما: {fmt_toman(tw_get(uid))}\n\nمبلغ از کیف پول شما کسر می‌شود.",
+                     [[B("✅ تأیید و پرداخت از کیف پول", callback_data=f"pay:do:{days}")]] + back("pay:plans")); return True
+    if a == "do":
+        try: days = int(p[2])
+        except Exception: return True
+        ok, res, final = await buy_self(uid, days, ud.get("pay_code"))
+        if not ok and res == "low":
+            await edit_q(q, texts.render("pay_buy_low", need=fmt_toman(final), bal=fmt_toman(tw_get(uid))), [[B("➕ شارژ کیف پول", callback_data="pay:chg")]] + back("pay:plans")); return True
+        if not ok: await edit_q(q, f"❌ {esc(res)}", back("pay:plans")); return True
+        ud.pop("pay_code", None)
+        nxt = {"pending": "برای فعال‌سازی، از «👻 سلف من» گزینهٔ «فعال‌سازی سلف» را بزنید و وارد حساب شوید.", "activated": "👻 سلف شما فعال شد.", "extended": "👻 اشتراک شما تمدید شد."}.get(res, "")
+        await edit_q(q, texts.render("pay_buy_ok", days=fa(days), price=fmt_toman(final), bal=fmt_toman(tw_get(uid)), next=nxt), [[B("👻 سلف من", callback_data="m:self")]] + back("st:menu")); return True
+    if a == "ref":
+        link = f"https://t.me/{C.BOT_USERNAME}?start=ref_{uid}"; rc = one("SELECT COUNT(*) FROM users WHERE referred_by=?", (uid,))[0]
+        await edit_q(q, texts.render("pay_ref", link=link, count=fa(rc), days=fa(get_int("ref_paid_days", 2))), back("st:menu")); return True
+    return True
+
+
+async def pay_pick_amount(q, ud, amt):
+    if amt < pay_min() or amt > pay_max():
+        await edit_q(q, f"⚠️ مبلغ باید بین {fmt_toman(pay_min())} و {fmt_toman(pay_max())} باشد.", back("pay:chg")); return
+    ud["pay_amt"] = amt; rows = kb_pay_methods()
+    if not rows: await edit_q(q, "⚠️ در حال حاضر روش پرداختی فعال نیست؛ با پشتیبانی تماس بگیرید.", back("pay:wallet")); return
+    await edit_q(q, f"🦅 <b>روش پرداخت | ققنوس</b>\n\n • مبلغ شارژ: <b>{fmt_toman(amt)}</b>\n\nروش پرداخت را انتخاب کنید.", rows + back("pay:chg"))
+
+
+async def pay_text(update, ctx, aw, text):
+    """متن‌های حالت پولی (مبلغ دلخواه، کد تخفیف). True یعنی رسیدگی شد."""
+    ud = ctx.user_data; uid = update.effective_user.id
+    if aw == "pay_amt":
+        amt = parse_amount(text); ud["await"] = None
+        if amt is None or amt < pay_min() or amt > pay_max():
+            await reply(update, f"⚠️ مبلغ نامعتبر است. عددی بین {fmt_toman(pay_min())} و {fmt_toman(pay_max())} ارسال کنید.", back("pay:chg")); return True
+        ud["pay_amt"] = amt; rows = kb_pay_methods()
+        await reply(update, f"🦅 <b>روش پرداخت | ققنوس</b>\n\n • مبلغ شارژ: <b>{fmt_toman(amt)}</b>\n\nروش پرداخت را انتخاب کنید." if rows else "⚠️ در حال حاضر روش پرداختی فعال نیست.", rows + back("pay:chg")); return True
+    if aw == "pay_disc":
+        ud["await"] = None; code = text.strip()
+        if code_percent(code): ud["pay_code"] = code; await reply(update, f"✅ کد تخفیف ثبت شد ({fa(code_percent(code))}٪).", [[B("🛒 پلن‌ها", callback_data="pay:plans")]])
+        else: await reply(update, "❌ کد تخفیف نامعتبر یا منقضی است.", back("pay:plans"))
+        return True
+    return False
+
+
+async def submit_receipt(update, ctx, file_id, is_photo=True):
+    uid = update.effective_user.id; ud = ctx.user_data; amt = ud.get("pay_amt"); m = update.effective_message
+    ud["await"] = None
+    if not amt: await m.reply_text("مبلغ انتخاب نشده بود؛ از «کیف پول ← شارژ» دوباره شروع کنید."); return
+    rid = create_receipt(uid, amt, "card", file_id)
+    u = update.effective_user
+    cap = (f"🧾 <b>رسید جدید #{rid}</b>\n👤 {esc(u.first_name)} | @{esc(u.username or '-')}\n🆔 <code>{uid}</code>\n💵 مبلغ اعلامی: <b>{fmt_toman(amt)}</b>\n"
+           f"💰 موجودی فعلی: {fmt_toman(tw_get(uid))}\n🛒 خریدهای قبلی: {fa(one('SELECT COUNT(*) FROM orders WHERE user_id=?', (uid,))[0])}\n🕐 {C.fa_now()}")
+    kb = KM([[B("✅ تأیید", callback_data=f"a:rcok:{rid}"), B("❌ رد", callback_data=f"a:rcno:{rid}")],
+             [B("✏️ تغییر مبلغ و تأیید", callback_data=f"a:rcamt:{rid}"), B("👤 کاربر", callback_data=f"a:u:{uid}")]])
+    try:
+        if is_photo: await ctx.bot.send_photo(ADMIN_ID, file_id, caption=cap, parse_mode=H, reply_markup=kb)
+        else: await ctx.bot.send_document(ADMIN_ID, file_id, caption=cap, parse_mode=H, reply_markup=kb)
+    except Exception as e:
+        log.error(f"rcpt->admin: {e}"); log_err("receipt", e)
+    ud.pop("pay_amt", None)
+    await m.reply_text(texts.render("pay_rcpt_sent", id=rid), parse_mode=H)
+
+
+async def handle_photo(update, ctx):
+    m = update.effective_message
+    if not m or not update.effective_user or not m.photo: return
+    if ctx.user_data.get("await") != "rcpt_photo": return
+    await submit_receipt(update, ctx, m.photo[-1].file_id, True)
+
+
 async def _route(update, ctx, q, d, uid):
     ensure_user(uid, q.from_user.username, q.from_user.first_name)
     if d == "joincheck":
@@ -6478,11 +8093,19 @@ async def _route(update, ctx, q, d, uid):
         return
     if not await gate(update, ctx): return
     if d == "nop": return
+    if paid_mode():
+        if d.startswith(PAY_BLOCKED) or d in PAY_BLOCKED_EXACT:
+            await q.answer("این بخش در حالت اشتراکی فعال نیست.", show_alert=True); return
+        if await pay_cb(update, ctx, q, d, uid): return
+    elif d.startswith("pay:"): await q.answer("حالت پولی فعال نیست.", show_alert=True); return
+    if d[:3] in ("tn:", "tm:", "bz:", "pf:") and not paid_mode():
+        if not feat("feat_games"): await q.answer("🚫 بازی‌ها خاموش‌اند", show_alert=True); return
+        if await comp_cb(update, ctx, q, d, uid): return
     ctx_aw = ctx.user_data
     if not d.startswith(("kp:", "bet:custom")): pass
 
     # ---------------- شروع
-    if d == "st:menu": await edit_q(q, texts.render("start", **tvars(uid, q.from_user.first_name)), kb_start(uid)); return
+    if d == "st:menu": await edit_q(q, start_text(uid, q.from_user.first_name), kb_start(uid)); return
     if d.startswith("st:"):
         sub = d[3:]; bk = back("st:menu")
         if sub == "buy": await edit_q(q, texts.render("buy", **tvars(uid)), [[B("👻 رفتن به سلف من", callback_data="m:self")], [B("🎁 هدیه روزانه", callback_data="w:daily"), B("🎟 کد هدیه", callback_data="w:gift")]] + bk)
@@ -6559,6 +8182,18 @@ async def _route(update, ctx, q, d, uid):
         ans = await ai_ask(d[5:]); await edit_q(q, f"🤖 {esc(ans)}", [[B("🔁 یکی دیگه", callback_data=d)]] + back("ai:start")); return
 
     # ---------------- منوی اصلی
+    if d == "m:main" and _INLINE.get(): d = "sp:root"
+    if d == "sp:root": ctx.user_data["await"] = None; await edit_q(q, sp_root_text(uid), sp_root_kb(uid)); return
+    if d.startswith("sp:") and d[3:] in SP_PAGES:
+        t, kb = sp_page(uid, d[3:]); await edit_q(q, t, kb); return
+    if d.startswith("sws:"):
+        _, pg, k = d.split(":", 2)
+        if pg in SP_PAGES and k in SW_READY:
+            if not session_active(uid) and k in ("clock_name", "clock_bio", "always_online", "auto_seen_pv", "auto_seen_channel", "auto_seen_group"):
+                await q.answer("⚠️ این قابلیت نیاز به سلف فعال دارد", show_alert=True); return
+            new = await toggle_sw(uid, k); await q.answer("✅ روشن شد" if new else "❌ خاموش شد")
+            t, kb = sp_page(uid, pg); await edit_q(q, t, kb)
+        return
     if d == "m:main": ctx.user_data["await"] = None; await render_main(update, ctx); return
     if d == "lg:view": await edit_q(q, lg_text(uid), [[B("🎯 ماموریت‌ها", callback_data="ms:view")]] + back("m:games")); return
     if d == "ms:view": await edit_q(q, ms_text(uid), [[B("🏆 لیگ", callback_data="lg:view")]] + back("m:games")); return
@@ -6578,6 +8213,9 @@ async def _route(update, ctx, q, d, uid):
         s = get_ar_setting(uid)
         kb = [[B(f"{'✅' if sw_state(uid, 'auto_reply_offline') else '❌'} جواب آفلاین (غیبت)", callback_data="ar:online")],
               [B("✏️ متن جواب آفلاین", callback_data="ar:edit_online")],
+              [B("📋 متن آماده: رسمی", callback_data="ar:preset:rasmi"), B("کوتاه", callback_data="ar:preset:kootah")],
+              [B("💼 مشغولم", callback_data="ar:preset:kar"), B("😴 استراحت", callback_data="ar:preset:khab")],
+              [B("🕒 زمان‌بندی", callback_data="ar:sched"), B("⏰ ساعت بازگشت", callback_data="ar:back"), B("⌛ آستانهٔ غیبت", callback_data="ar:min")],
               [B(f"{'✅' if sw_state(uid, 'reply_to_reply') else '❌'} پاسخ به تگ/ریپلای", callback_data="ar:reply")],
               [B("✏️ متن پاسخ ریپلای", callback_data="ar:edit_reply")],
               [B(f"{'✅' if sw_state(uid, 'auto_reply_smart') else '❌'} جواب هوشمند (AI)", callback_data="ar:smart")]] + back()
@@ -6586,7 +8224,16 @@ async def _route(update, ctx, q, d, uid):
         sub = d[3:]
         if sub in ("online", "reply", "smart"):
             await toggle_sw(uid, {"online": "auto_reply_offline", "reply": "reply_to_reply", "smart": "auto_reply_smart"}[sub])
-            q.data = "m:autoreply"; await _route(update, ctx, q, "m:autoreply", uid); return
+            await _route(update, ctx, q, "m:autoreply", uid); return
+        if sub.startswith("preset:"):
+            t = OFFLINE_PRESETS.get(sub[7:])
+            if t: set_ar(uid, "online_reply_text", t)
+            await _route(update, ctx, q, "m:autoreply", uid); return
+        if sub in ("sched", "back", "min"):
+            hint = {"sched": "بازهٔ ساعت پاسخ آفلاین را بفرستید، مثل <code>23:00-08:00</code> (برای حذف زمان‌بندی «-» بفرستید):",
+                    "back": "ساعت بازگشت را بفرستید، مثل <code>18:30</code> (برای حذف «-»). در متن، عبارت <code>{back}</code> جایگزین می‌شود:",
+                    "min": "بعد از چند دقیقه بی‌فعالیتی، آفلاین حساب شوم؟ (عدد، مثلاً 10):"}[sub]
+            ctx.user_data["await"] = "ar_" + sub; await edit_q(q, hint, back("m:autoreply")); return
         if sub in ("edit_online", "edit_reply"):
             ctx.user_data["await"] = sub; await edit_q(q, "✏️ متن جدید رو بفرست:", back("m:autoreply")); return
     if d == "m:quickreply":
@@ -6705,8 +8352,17 @@ async def _route(update, ctx, q, d, uid):
         p = get_prefs(uid)
         kb = [[B(f"{'✅' if p['quote_mode'] else '❌'} نقل‌قول خودکار", callback_data="set:quote"), B(f"{'✅' if p['bold_mode'] else '❌'} بولد خودکار", callback_data="set:bold")],
               [B(f"😀 ایموجی پیشوند: {p['emoji_prefix'] or 'ندارد'}", callback_data="set:emoji")],
-              [B("👻 مدیریت سلف", callback_data="m:self"), B("🗑 حذف ایموجی", callback_data="set:emoji_off")]] + back()
+              [B("👻 مدیریت سلف", callback_data="m:self"), B("🗑 حذف ایموجی", callback_data="set:emoji_off")],
+              [B(f"🎭 لحن ربات: {texts.TONE_NAMES.get(get_setting(f'utone_{uid}'), 'پیش‌فرض (رسمی)')}", callback_data="ut:menu")]] + back()
         await edit_q(q, "⚙️ <b>تنظیمات</b>\n━━━━━━━━━━━━━━━\nنحوه‌ی نمایش پیام‌هایی که از اکانتت می‌فرستی. (روی پیام‌های متنیِ بدون فرمت اعمال می‌شه)", kb); return
+    if d.startswith("ut:"):
+        sub = d[3:]
+        if sub != "menu" and (sub in texts.TONE_NAMES or sub == "x"):
+            set_setting(f"utone_{uid}", "" if sub == "x" else sub); texts.cur_uid.set(uid)
+        cur = get_setting(f"utone_{uid}"); names = list(texts.TONE_NAMES.items())
+        rows = [[B(("✅ " if cur == k else "") + n, callback_data=f"ut:{k}") for k, n in names[i:i + 2]] for i in range(0, len(names), 2)]
+        rows.append([B(("✅ " if not cur else "") + "پیش‌فرض ربات", callback_data="ut:x")])
+        await edit_q(q, "🎭 <b>لحن ربات</b>\n\nلحن پیام‌های ربات برای شما را انتخاب کنید.\nمتن‌هایی که ادمین به‌صورت دستی ویرایش کرده، همیشه بدون تغییر نمایش داده می‌شوند.", rows + back("m:settings")); return
     if d.startswith("set:"):
         sub = d[4:]; p = get_prefs(uid)
         if sub == "quote": set_pref(uid, quote_mode=not p["quote_mode"])
@@ -6750,16 +8406,20 @@ async def _route(update, ctx, q, d, uid):
     if d == "slf:login":
         if not feat("feat_self_sale") and not is_admin(uid) and not one("SELECT 1 FROM self_grants WHERE user_id=?", (uid,)):
             await edit_q(q, "🚫 فروش سلف در حال حاضر متوقف است.", back("m:self")); return
+        if paid_mode() and not is_admin(uid) and not one("SELECT 1 FROM self_grants WHERE user_id=?", (uid,)):
+            await edit_q(q, "🦅 <b>فعال‌سازی سلف</b>\n\nبرای فعال‌سازی ابتدا باید اشتراک تهیه کنید.", [[B("🛒 خرید اشتراک", callback_data="st:buy")]] + back("m:self")); return
         price, g = await activation_cost(uid)
         if price and get_credits(uid) < price:
             await edit_q(q, f"💸 <b>سکه کافی نیست</b>\nنیاز: {price} | موجودی: {get_credits(uid)}\n🎁 از هدیه روزانه، رفرال و تست رایگان سکه جمع کن.", [[B("🎁 هدیه روزانه", callback_data="w:daily")]] + back("m:self")); return
         ctx.user_data["await"] = "login_phone"
         await edit_q(q, "📱 <b>شماره‌ی تلگرامت</b> رو با کد کشور بفرست\nمثال: <code>+989121234567</code>\n\n🔒 اطلاعاتت فقط برای ورود استفاده می‌شه.", back("m:self")); return
+    if d == "slf:renew" and paid_mode(): await pay_cb(update, ctx, q, "pay:plans", uid); return
     if d == "slf:renew":
         if not os.path.exists(f"{SESSIONS_DIR}/self_{uid}.session"): await q.answer("اول باید یک‌بار وارد بشی", show_alert=True); return
         pd = get_price("self_per_day")
         await edit_q(q, f"🔁 <b>تمدید سلف</b>\nهر روز: <b>{pd}</b> سکه | موجودی: <b>{get_credits(uid)}</b>\nچند روز؟",
                      [[B(f"1 روز ({pd})", callback_data=f"slf:buy:1"), B(f"7 روز ({pd * 7})", callback_data=f"slf:buy:7")], [B(f"30 روز ({pd * 30})", callback_data=f"slf:buy:30")]] + back("m:self")); return
+    if d.startswith("slf:buy:") and paid_mode(): await pay_cb(update, ctx, q, "pay:plans", uid); return
     if d.startswith("slf:buy:"):
         days = int(d.split(":")[2]); cost = get_price("self_per_day") * days
         if not feat("feat_self_sale") and not is_admin(uid): await q.answer("🚫 فروش سلف متوقفه", show_alert=True); return
@@ -6804,8 +8464,16 @@ async def _route(update, ctx, q, d, uid):
 async def handle_msg(update, ctx):
     if not update.effective_message or not update.effective_user: return
     uid = update.effective_user.id; text = (update.effective_message.text or "").strip()
+    texts.cur_uid.set(uid)
     if not text: return
-    if is_group(update): await group_handle(update, ctx, text); return
+    if is_group(update):
+        try:
+            ch = update.effective_chat
+            if get_setting("group_log") != "0": log.info(f"[group] chat={ch.id} user={uid} text={text[:60]!r}")
+            dbq("INSERT INTO grp_log (ts,chat_id,user_id,text) VALUES (?,?,?,?)", (time.time(), ch.id, uid, text[:120]))
+            dbq("DELETE FROM grp_log WHERE id < (SELECT COALESCE(MAX(id),0)-300 FROM grp_log)")
+        except Exception: pass
+        await group_handle(update, ctx, text); return
     ensure_user(uid, update.effective_user.username, update.effective_user.first_name)
     if text.startswith("/"):
         await handle_cmd(update, ctx, text); return
@@ -6815,6 +8483,11 @@ async def handle_msg(update, ctx):
     if len(bucket) >= get_int("rate_limit_per_minute", 20) and not is_admin(uid): return
     bucket.append(now)
     aw = ctx.user_data.get("await"); m = update.effective_message
+    if aw in ("team_name", "bz_sell") and not paid_mode():
+        if await comp_text(update, ctx, aw, text): return
+    if aw in ("pay_amt", "pay_disc") and paid_mode():
+        if await pay_text(update, ctx, aw, text): return
+    if paid_mode() and aw in PAY_BLOCKED_AW: ctx.user_data["await"] = None; return
     async def done(t, kb=None):
         ctx.user_data["await"] = None; await reply(update, t, kb)
 
@@ -6875,6 +8548,12 @@ async def handle_msg(update, ctx):
         await done(f"✅ <b>درخواست شما ثبت شد.</b> شماره‌ی پیگیری: <code>#{tid}</code>\nپاسخ مدیر در همین ربات برای شما ارسال خواهد شد. 🙏", back("st:menu")); return
     if aw == "redeem": await done(await do_gift(uid, text.strip()), back("m:page2")); return
     if aw == "transfer": await done(await do_transfer(uid, text.split()), back("st:wallet")); return
+    if aw in ("ar_sched", "ar_back", "ar_min"):
+        t = digits(text.strip()) if text.strip() != "-" else ""
+        if aw == "ar_sched" and t and not re.match(r"^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$", t): await done("❌ قالب نادرست. مثال: 23:00-08:00", back("m:autoreply")); return
+        if aw == "ar_back" and t and not re.match(r"^\d{1,2}:\d{2}$", t): await done("❌ قالب نادرست. مثال: 18:30", back("m:autoreply")); return
+        if aw == "ar_min" and t and not t.isdigit(): await done("❌ عدد معتبر بفرستید.", back("m:autoreply")); return
+        set_setting({"ar_sched": f"offline_sched_{uid}", "ar_back": f"offline_back_{uid}", "ar_min": f"offline_min_{uid}"}[aw], t); await done("✅ ذخیره شد.", back("m:autoreply")); return
     if aw == "edit_online": set_ar(uid, "online_reply_text", text); await done("✅ ذخیره شد.", back("m:autoreply")); return
     if aw == "edit_reply": set_ar(uid, "reply_reply_text", text); await done("✅ ذخیره شد.", back("m:autoreply")); return
     if aw == "emoji_set": set_pref(uid, emoji_prefix=text[:4]); await done("✅ ایموجی ست شد.", back("m:settings")); return
@@ -6922,8 +8601,34 @@ def _w(key):
     return ws or ["🙂"]
 
 
+async def handle_doc(update, ctx):
+    """دریافت فایل بکاپ از ادمین (فقط وقتی «بازگردانی» رو زده)"""
+    if not update.effective_message or not update.effective_user: return
+    uid = update.effective_user.id
+    d0 = update.effective_message.document
+    if ctx.user_data.get("await") == "rcpt_photo" and d0 and (d0.mime_type or "").startswith("image/"):
+        await submit_receipt(update, ctx, d0.file_id, False); return
+    if not is_admin(uid) or ctx.user_data.get("await") != "adm:restore": return
+    ctx.user_data["await"] = None; m = update.effective_message; d = m.document
+    if not d: return
+    if (d.file_size or 0) > 20 * 1024 * 1024:
+        await m.reply_text("❌ حجم فایل بیشتر از ۲۰ مگابایت است و ربات تلگرام اجازهٔ دانلودش را نمی‌دهد.\nفایل را روی سرور در پوشهٔ بکاپ بگذارید یا فقط فایل .db را بفرستید.", parse_mode="HTML"); return
+    wait = await m.reply_text("⏳ در حال بررسی و بازگردانی…")
+    tmp = os.path.join(tempfile.gettempdir(), f"qoq_in_{int(time.time())}_{(d.file_name or 'f')[-20:]}")
+    try:
+        f = await ctx.bot.get_file(d.file_id); await f.download_to_drive(tmp)
+        ok, msg = await restore_from_file(tmp)
+    except Exception as e: ok, msg = False, f"خطا: {e}"
+    finally:
+        try: os.remove(tmp)
+        except Exception: pass
+    try: await wait.edit_text((msg if ok else "❌ " + msg)[:3900], parse_mode="HTML")
+    except Exception: await m.reply_text((msg if ok else "❌ " + msg)[:3900])
+
+
 async def error_handler(update, ctx):
     log.error(f"err: {ctx.error}", exc_info=ctx.error)
+    log_err("handler", ctx.error)
     try:
         if feat("notify_error") and time.time() - rate_bucket.get("_err", [0])[-1] > 60:
             rate_bucket["_err"] = [time.time()]; notify_admin(f"⚠️ <b>خطای ربات</b>\n<code>{esc(str(ctx.error)[:300])}</code>")

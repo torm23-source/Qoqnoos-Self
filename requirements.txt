@@ -1,2 +1,9 @@
 python-telegram-bot[socks]
 telethon
+httpx
+tzdata
+paramiko
+yt-dlp
+Pillow
+opencv-python-headless
+pytesseract

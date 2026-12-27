@@ -1,0 +1,1946 @@
+# -*- coding: utf-8 -*-
+"""
+ربات دانلودر تلگرام (فقط پیوی)
+
+کتابخانه‌ها:
+    python-telegram-bot (نسخه ۲۱ یا ۲۲)
+    yt-dlp
+اختیاری:
+    ffmpeg  (کیفیت بهتر و خروجی MP3)
+
+فقط بخش «تنظیمات» را پر کن و اجرا کن.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import ipaddress
+import html
+import json
+import logging
+import os
+import platform
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import tempfile
+import threading
+import time
+from contextlib import closing
+from dataclasses import dataclass, field
+from functools import wraps
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import yt_dlp
+from telegram import (
+    BotCommand,
+    BotCommandScopeAllPrivateChats,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+)
+from telegram.constants import ChatType, ParseMode
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TelegramError
+from telegram.ext import (
+    Application,
+    ApplicationBuilder,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    Defaults,
+    MessageHandler,
+    filters,
+)
+
+try:
+    from telethon import TelegramClient
+except ImportError:  # بدون آن فقط فایل‌های کوچک ارسال می‌شوند
+    TelegramClient = None
+
+# ═════════════════════════════ تنظیمات ═════════════════════════════
+
+TOKEN = os.environ.get("BOT_TOKEN") or "9046672719:AAGNYZKJOuH3QEZKxtncZc_RvliUa2dSBNA"
+OWNER_ID = int(os.environ.get("ALLOWED_USER_ID") or 8859202947)  # آیدی عددی خودت
+
+DB_PATH = Path.home() / "dlbot.db"
+
+# برای فایل‌های بزرگ‌تر از ۵۰ مگ، از my.telegram.org بگیر
+API_ID = int(os.environ.get("API_ID") or 31195676)
+API_HASH = os.environ.get("API_HASH") or "5f9be8f60a8c0d85fd034ecb2d8c3752"
+
+MAX_UPLOAD = 45 * 1000 * 1000        # سقف آپلود عادی بات
+MTPROTO_LIMIT = 1950 * 1024 * 1024   # بزرگ‌تر از این تکه‌تکه می‌شود
+MIN_FREE_DISK = 300 * 1024 * 1024    # این مقدار حافظه همیشه خالی بماند
+MAX_PHOTO = 10 * 1024 * 1024         # سقف ارسال به صورت عکس
+MAX_ITEMS = 10                       # حداکثر آیتم هر پست یا پلی‌لیست
+MAX_PARALLEL = 2                     # دانلود همزمان
+PENDING_TTL = 15 * 60                # عمر دکمه‌های انتخاب کیفیت
+CACHE_TTL = 7 * 24 * 3600            # عمر کش فایل‌ها
+PROGRESS_EVERY = 3.0                 # فاصله به‌روزرسانی نوار پیشرفت
+
+HEIGHTS = (1080, 720, 480, 360)
+QUALITY_NAMES = {
+    "ask": "هر بار بپرس",
+    "1080": "1080p",
+    "720": "720p",
+    "480": "480p",
+    "360": "360p",
+    "audio": "فقط صدا",
+}
+
+HAS_FFMPEG = shutil.which("ffmpeg") is not None
+STARTED_AT = time.time()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # توکن در لاگ نیفتد
+log = logging.getLogger("dlbot")
+
+
+# ═════════════════════════════ دیتابیس ═════════════════════════════
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    user_id     INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL DEFAULT '',
+    allowed     INTEGER NOT NULL DEFAULT 0,
+    quality     TEXT    NOT NULL DEFAULT 'ask',
+    as_file     INTEGER NOT NULL DEFAULT 0,
+    caption     INTEGER NOT NULL DEFAULT 1,
+    joined_at   REAL    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    url         TEXT    NOT NULL,
+    title       TEXT    NOT NULL,
+    mode        TEXT    NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    ok          INTEGER NOT NULL,
+    created_at  REAL    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cache (
+    key         TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    items       TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS history_user ON history (user_id, created_at);
+"""
+
+
+class Database:
+    """لایه ساده روی SQLite. هر عملیات اتصال خودش را باز و بسته می‌کند."""
+
+    SETTING_COLUMNS = {"quality", "as_file", "caption"}
+
+    def __init__(self, path: Path):
+        self.path = path
+        with closing(self._connect()) as db, db:
+            db.executescript(SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _run(self, sql: str, args: tuple = ()) -> int:
+        with closing(self._connect()) as db, db:
+            return db.execute(sql, args).rowcount
+
+    def _all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        with closing(self._connect()) as db, db:
+            return db.execute(sql, args).fetchall()
+
+    def _one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
+        rows = self._all(sql, args)
+        return rows[0] if rows else None
+
+    # ---------- کاربران ----------
+
+    def touch_user(self, user_id: int, name: str) -> sqlite3.Row:
+        self._run(
+            "INSERT INTO users (user_id, name, joined_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET name = excluded.name",
+            (user_id, name, time.time()),
+        )
+        return self.user(user_id)
+
+    def user(self, user_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM users WHERE user_id = ?", (user_id,))
+
+    def set_allowed(self, user_id: int, allowed: bool) -> None:
+        self._run(
+            "INSERT INTO users (user_id, allowed, joined_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET allowed = excluded.allowed",
+            (user_id, int(allowed), time.time()),
+        )
+
+    def allowed_users(self) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM users WHERE allowed = 1 ORDER BY joined_at")
+
+    def set_setting(self, user_id: int, column: str, value) -> None:
+        if column not in self.SETTING_COLUMNS:
+            raise ValueError(column)
+        self._run(f"UPDATE users SET {column} = ? WHERE user_id = ?", (value, user_id))
+
+    # ---------- تاریخچه ----------
+
+    def add_history(self, user_id: int, url: str, title: str, mode: str,
+                    size: int, ok: bool) -> None:
+        self._run(
+            "INSERT INTO history (user_id, url, title, mode, size, ok, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, url, title, mode, size, int(ok), time.time()),
+        )
+
+    def recent(self, user_id: int, limit: int = 8) -> list[sqlite3.Row]:
+        return self._all(
+            "SELECT * FROM history WHERE user_id = ? AND ok = 1 "
+            "ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        )
+
+    def clear_history(self, user_id: int) -> None:
+        # ردیف‌ها می‌مانند تا سهم روزانه صفر نشود؛ فقط محتوا پاک می‌شود
+        self._run(
+            "UPDATE history SET ok = 0, url = '', title = '' WHERE user_id = ?",
+            (user_id,),
+        )
+
+    def used_today(self, user_id: int) -> int:
+        since = time.time() - 24 * 3600
+        row = self._one(
+            "SELECT COUNT(*) AS n FROM history WHERE user_id = ? AND created_at > ?",
+            (user_id, since),
+        )
+        return row["n"]
+
+    def stats(self, user_id: int | None = None) -> sqlite3.Row:
+        where, args = ("WHERE user_id = ?", (user_id,)) if user_id else ("", ())
+        return self._one(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(ok), 0) AS success, "
+            f"COALESCE(SUM(size), 0) AS size FROM history {where}",
+            args,
+        )
+
+    # ---------- کش ----------
+
+    def cache_get(self, key: str) -> tuple[str, list] | None:
+        row = self._one(
+            "SELECT * FROM cache WHERE key = ? AND created_at > ?",
+            (key, time.time() - CACHE_TTL),
+        )
+        return (row["title"], json.loads(row["items"])) if row else None
+
+    def cache_put(self, key: str, title: str, items: list) -> None:
+        self._run(
+            "INSERT OR REPLACE INTO cache (key, title, items, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (key, title, json.dumps(items), time.time()),
+        )
+
+    def cache_drop(self, key: str) -> None:
+        self._run("DELETE FROM cache WHERE key = ?", (key,))
+
+    def cache_clear(self) -> int:
+        return self._run("DELETE FROM cache")
+
+
+db = Database(DB_PATH)
+
+
+# ═════════════════════════════ ابزارها ═════════════════════════════
+
+URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+TRACKING_KEYS = {"igsh", "igshid", "si", "fbclid", "gclid", "feature"}
+
+
+def extract_url(text: str) -> str | None:
+    match = URL_RE.search(text or "")
+    return match.group(0).rstrip(".,)،؛") if match else None
+
+
+def normalize_url(url: str) -> str:
+    """حذف پارامترهای ردیابی تا کش بهتر کار کند."""
+    parts = urlsplit(url)
+    query = [
+        (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k not in TRACKING_KEYS and not k.startswith("utm_")
+    ]
+    return urlunsplit(
+        (parts.scheme, parts.netloc.lower(), parts.path, urlencode(query), "")
+    )
+
+
+def human_size(size: float | None) -> str:
+    if not size:
+        return "نامشخص"
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit in ("B", "KB") else f"{size:.1f} {unit}"
+        size /= 1024
+
+
+def human_time(seconds: float | None) -> str:
+    if seconds is None:
+        return "نامشخص"
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02}:{secs:02}" if hours else f"{minutes}:{secs:02}"
+
+
+def progress_bar(percent: float, width: int = 12) -> str:
+    percent = max(0.0, min(100.0, percent))
+    filled = int(width * percent / 100)
+    return "▰" * filled + "▱" * (width - filled)
+
+
+def esc(text) -> str:
+    return html.escape(str(text or ""))
+
+
+def short(text: str, limit: int = 60) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+ERROR_HINTS = (
+    (("unsupported url",), "این سایت پشتیبانی نمی‌شه."),
+    (("private", "login required", "sign in", "cookies"),
+     "این محتوا خصوصیه یا سایت ورود به حساب می‌خواد."),
+    (("not available in your country", "geo restrict", "geo-restrict"), "این محتوا در منطقه سرور/VPN بسته‌ست."),
+    (("http error 404", "video unavailable", "has been removed"), "ویدیو پیدا نشد یا حذف شده."),
+    (("429", "too many requests", "rate-limit"),
+     "سایت موقتاً محدودت کرده. کمی بعد امتحان کن یا VPN رو عوض کن."),
+    (("403", "forbidden"), "سایت دسترسی رو رد کرد. yt-dlp رو آپدیت کن."),
+    (("ffmpeg",), "برای این فایل ffmpeg لازمه."),
+    (("requested format",), "این کیفیت در دسترس نیست."),
+    (("timed out", "connection", "network"), "مشکل شبکه. VPN رو چک کن."),
+    (("no space",), "حافظه گوشی پر شده."),
+)
+
+
+def error_detail(error: Exception) -> str:
+    """متن واقعی خطا، بدون کد رنگ و توکن."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", str(error)).replace(TOKEN, "***")
+    return f"<code>{esc(short(text, 250))}</code>"
+
+
+def explain_error(error: Exception) -> str:
+    text = str(error).lower()
+    for needles, message in ERROR_HINTS:
+        if any(needle in text for needle in needles):
+            return f"{message}\n\n{error_detail(error)}"
+    return f"دانلود انجام نشد.\n\n{error_detail(error)}"
+
+
+# ═════════════════════════════ دانلودر ═════════════════════════════
+
+class Cancelled(Exception):
+    """کاربر دانلود را لغو کرده است."""
+
+
+class TooLarge(Exception):
+    """فایل برای ارسال بزرگ است."""
+
+
+@dataclass
+class MediaInfo:
+    url: str
+    title: str
+    uploader: str = ""
+    duration: float | None = None
+    thumbnail: str = ""
+    site: str = ""
+    count: int = 1
+    views: int | None = None
+    heights: list[int] = field(default_factory=list)
+    is_live: bool = False
+
+
+@dataclass
+class Job:
+    user_id: int
+    url: str
+    mode: str                      # "audio" یا ارتفاع مثل "720"
+    title: str = ""
+    stage: str = "در صف"
+    percent: float = 0.0
+    done_bytes: int = 0
+    speed: float | None = None
+    eta: float | None = None
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+    def check(self) -> None:
+        if self.cancel.is_set():
+            raise Cancelled()
+
+    def hook(self, data: dict) -> None:
+        """در رشته دانلود اجرا می‌شود؛ فقط وضعیت را ثبت می‌کند."""
+        self.check()
+        check_disk()
+        if data.get("status") == "downloading":
+            done = data.get("downloaded_bytes") or 0
+            total = data.get("total_bytes") or data.get("total_bytes_estimate")
+            self.stage = "در حال دانلود"
+            self.done_bytes = done
+            self.percent = done * 100 / total if total else 0.0
+            self.speed = data.get("speed")
+            self.eta = data.get("eta")
+        elif data.get("status") == "finished":
+            self.stage = "در حال پردازش"
+            self.percent = 100.0
+
+
+class Downloader:
+    """همه کارهای yt-dlp اینجاست."""
+
+    BASE = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 30,
+        "retries": 3,
+        "playlist_items": f"1:{MAX_ITEMS}",
+    }
+
+    def probe(self, url: str) -> MediaInfo:
+        options = dict(self.BASE, extract_flat="in_playlist")
+        with yt_dlp.YoutubeDL(options) as ydl:
+            data = ydl.extract_info(url, download=False)
+        if not data:
+            raise ValueError("not found")
+        entries = list(data.get("entries") or [])
+        heights = sorted(
+            {f["height"] for f in data.get("formats") or [] if f.get("height")},
+            reverse=True,
+        )
+        return MediaInfo(
+            url=url,
+            title=data.get("title") or "بدون عنوان",
+            uploader=data.get("uploader") or data.get("channel") or "",
+            duration=data.get("duration"),
+            thumbnail=data.get("thumbnail") or "",
+            site=data.get("extractor_key") or "",
+            count=min(len(entries), MAX_ITEMS) or 1,
+            views=data.get("view_count"),
+            heights=heights,
+            is_live=bool(data.get("is_live")),
+        )
+
+    def options_for(self, job: Job, folder: str, mode: str) -> dict:
+        options = dict(
+            self.BASE,
+            outtmpl=f"{folder}/%(autonumber)03d-%(id).40s.%(ext)s",
+            progress_hooks=[job.hook],
+        )
+        if mode == "audio":
+            options["format"] = "ba[ext=m4a]/ba/b"
+            if HAS_FFMPEG:
+                options["postprocessors"] = [{
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "192",
+                }]
+        else:
+            options["format"] = "bv*+ba/b" if HAS_FFMPEG else "b/best"
+            options["format_sort"] = [f"res:{mode}", "vcodec:h264", "acodec:aac", "ext"]
+            if HAS_FFMPEG:
+                options["merge_output_format"] = "mp4"
+        return options
+
+    def download(self, job: Job, folder: str, mode: str) -> list[Path]:
+        job.check()
+        try:
+            with yt_dlp.YoutubeDL(self.options_for(job, folder, mode)) as ydl:
+                ydl.download([job.url])
+        except Exception:
+            job.check()  # اگر لغو شده، خطای لغو بده
+            raise
+        job.check()
+        return sorted(
+            p for p in Path(folder).iterdir()
+            if p.is_file() and p.suffix not in (".part", ".ytdl", ".temp")
+        )
+
+
+downloader = Downloader()
+
+
+# ═════════════════════════════ مدیریت صف ═════════════════════════════
+
+class JobManager:
+    """هر کاربر یک کار فعال؛ کل ربات حداکثر MAX_PARALLEL دانلود."""
+
+    def __init__(self, parallel: int):
+        self.slots = asyncio.Semaphore(parallel)
+        self.active: dict[int, Job] = {}
+
+    def start(self, job: Job) -> bool:
+        if job.user_id in self.active:
+            return False
+        self.active[job.user_id] = job
+        return True
+
+    def finish(self, job: Job) -> None:
+        if self.active.get(job.user_id) is job:
+            del self.active[job.user_id]
+
+    def cancel(self, user_id: int) -> bool:
+        job = self.active.get(user_id)
+        if not job:
+            return False
+        job.cancel.set()
+        return True
+
+
+jobs = JobManager(MAX_PARALLEL)
+
+
+# ═════════════════════════════ کیبوردها ═════════════════════════════
+
+def button(text: str, data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text, callback_data=data)
+
+
+def main_menu(is_owner: bool) -> InlineKeyboardMarkup:
+    rows = [
+        [button("⚙️ تنظیمات", "menu:settings"), button("🕘 تاریخچه", "menu:history")],
+        [button("📊 آمار من", "menu:stats"), button("❓ راهنما", "menu:help")],
+    ]
+    if is_owner:
+        rows.append([button("👑 مدیریت", "menu:admin")])
+    return InlineKeyboardMarkup(rows)
+
+
+def back_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[button("🔙 برگشت", "menu:home")]])
+
+
+def quality_menu(key: str, info: MediaInfo) -> InlineKeyboardMarkup:
+    best = info.heights[0] if info.heights else None
+    # ارتفاع‌های بالاتر از ویدیوی اصلی نمایش داده نمی‌شوند
+    choices = [h for h in HEIGHTS if best is None or h <= best] or [HEIGHTS[-1]]
+    buttons = [button(f"🎬 {h}p", f"dl:{key}:{h}") for h in choices]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([button("🎵 فقط صدا", f"dl:{key}:audio")])
+    extra = [button("ℹ️ مشخصات", f"info:{key}")]
+    if info.thumbnail:
+        extra.insert(0, button("🖼 کاور", f"thumb:{key}"))
+    rows.append(extra)
+    rows.append([button("✖️ بستن", f"close:{key}")])
+    return InlineKeyboardMarkup(rows)
+
+
+def cancel_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[button("⛔️ لغو", "cancel")]])
+
+
+def settings_menu(user: sqlite3.Row) -> InlineKeyboardMarkup:
+    current = user["quality"]
+    buttons = [
+        button(("✅ " if value == current else "") + name, f"set:quality:{value}")
+        for value, name in QUALITY_NAMES.items()
+    ]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([button(
+        f"📎 ارسال به صورت فایل: {'روشن' if user['as_file'] else 'خاموش'}",
+        "set:as_file:toggle",
+    )])
+    rows.append([button(
+        f"📝 کپشن: {'روشن' if user['caption'] else 'خاموش'}",
+        "set:caption:toggle",
+    )])
+    rows.append([button("🔙 برگشت", "menu:home")])
+    return InlineKeyboardMarkup(rows)
+
+
+def history_menu(has_items: bool) -> InlineKeyboardMarkup:
+    rows = []
+    if has_items:
+        rows.append([button("🗑 پاک کردن تاریخچه", "history:clear")])
+    rows.append([button("🔙 برگشت", "menu:home")])
+    return InlineKeyboardMarkup(rows)
+
+
+# ═════════════════════════════ متن‌ها ═════════════════════════════
+
+HELP_TEXT = (
+    "<b>راهنما</b>\n\n"
+    "لینک رو بفرست، کیفیت رو انتخاب کن و فایل رو تحویل بگیر.\n\n"
+    "/menu منوی اصلی\n"
+    "/settings تنظیمات\n"
+    "/history دانلودهای اخیر\n"
+    "/stats آمار من\n"
+    "/cancel لغو دانلود\n"
+    "/id آیدی عددی من\n"
+    "/ping تست ربات\n\n"
+    "/support پیام به پشتیبانی"
+)
+
+def welcome_text(name: str) -> str:
+    custom = get_config("welcome")
+    if custom:
+        return esc(custom)
+    return (
+        f"سلام <b>{esc(name)}</b> 👋\n\n"
+        "لینک ویدیو رو بفرست تا برات دانلودش کنم."
+    )
+
+
+def settings_text() -> str:
+    note = "" if HAS_FFMPEG else "\n\n⚠️ ffmpeg نصب نیست؛ کیفیت‌ها محدودترن و صدا MP3 نمی‌شه."
+    return f"<b>تنظیمات</b>\n\nکیفیت پیش‌فرض رو انتخاب کن:{note}"
+
+
+def history_text(user_id: int) -> tuple[str, bool]:
+    rows = db.recent(user_id)
+    if not rows:
+        return "هنوز چیزی دانلود نکردی.", False
+    lines = ["<b>دانلودهای اخیر</b>", ""]
+    for index, row in enumerate(rows, 1):
+        title = esc(short(row["title"], 45))
+        link = esc(row["url"])
+        mode = QUALITY_NAMES.get(row["mode"], row["mode"])
+        lines.append(f'{index}. <a href="{link}">{title}</a> ({mode})')
+    return "\n".join(lines), True
+
+
+def stats_text(user_id: int) -> str:
+    row = db.stats(user_id)
+    used = db.used_today(user_id)
+    limit = "نامحدود" if is_admin(user_id) or not daily_limit() else str(daily_limit())
+    return (
+        "<b>آمار من</b>\n\n"
+        f"موفق: {row['success']}\n"
+        f"حجم ارسالی: {human_size(row['size']) if row['size'] else '0'}\n"
+        f"مصرف ۲۴ ساعت اخیر: {used} از {limit}"
+    )
+
+
+def info_text(info: MediaInfo) -> str:
+    lines = [f"<b>{esc(short(info.title, 200))}</b>", ""]
+    if info.uploader:
+        lines.append(f"👤 {esc(info.uploader)}")
+    if info.site:
+        lines.append(f"🌐 {esc(info.site)}")
+    if info.duration:
+        lines.append(f"⏱ {human_time(info.duration)}")
+    if info.views is not None:
+        lines.append(f"👁 {info.views:,}")
+    if info.count > 1:
+        lines.append(f"🗂 {info.count} آیتم")
+    if info.heights:
+        lines.append(f"📐 بهترین کیفیت: {info.heights[0]}p")
+    return "\n".join(lines)
+
+
+def progress_text(job: Job) -> str:
+    lines = [f"<b>{esc(short(job.title, 80))}</b>", "", f"⏳ {job.stage}"]
+    if job.stage.startswith(("در حال دانلود", "در حال آپلود", "آپلود")):
+        if job.percent:
+            lines.append(f"{progress_bar(job.percent)} {job.percent:.0f}%")
+        lines.append(f"📦 {human_size(job.done_bytes)}")
+        if job.speed:
+            lines.append(f"🚀 {human_size(job.speed)}/s")
+        if job.eta is not None:
+            lines.append(f"🕒 {human_time(job.eta)}")
+    return "\n".join(lines)
+
+
+def system_text() -> str:
+    free = shutil.disk_usage(tempfile.gettempdir()).free
+    return (
+        "<b>وضعیت ربات</b>\n\n"
+        f"⏱ روشن: {human_time(time.time() - STARTED_AT)}\n"
+        f"🐍 پایتون: {platform.python_version()}\n"
+        f"📥 yt-dlp: {esc(yt_dlp.version.__version__)}\n"
+        f"🎞 ffmpeg: {'دارد' if HAS_FFMPEG else 'ندارد'}\n"
+        f"💾 فضای خالی: {human_size(free)}\n"
+        f"🔄 دانلود فعال: {len(jobs.active)}"
+    )
+
+
+# ═════════════════════════════ دسترسی ═════════════════════════════
+
+def is_private(update: Update) -> bool:
+    chat = update.effective_chat
+    return chat is not None and chat.type == ChatType.PRIVATE
+
+
+async def reply(update: Update, text: str, **kwargs):
+    return await update.effective_message.reply_text(text, **kwargs)
+
+
+def guarded():
+    """گروه‌ها نادیده؛ مسدود، اسپم، تعمیرات و عضویت اجباری بررسی می‌شوند."""
+
+    def decorator(handler):
+        @wraps(handler)
+        async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE):
+            if not is_private(update) or not update.effective_user:
+                return
+            user = update.effective_user
+            if is_banned(user.id):
+                return
+            admin = is_admin(user.id)
+            problem, markup = None, None
+            if not admin and not limiter.allow(user.id):
+                problem = "آروم‌تر! چند ثانیه صبر کن."
+            elif not admin and get_config("maintenance") == "1":
+                problem = "🛠 ربات در حال تعمیره. کمی بعد بیا."
+            elif not await is_member(context, user.id):
+                problem, markup = "اول عضو کانال شو:", join_menu()
+            if problem:
+                if update.callback_query:
+                    await update.callback_query.answer()
+                await reply(update, problem, reply_markup=markup)
+                return
+            db.touch_user(user.id, user.full_name)
+            await handler(update, context)
+
+        return wrapper
+
+    return decorator
+
+
+async def safe_edit(message, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+    """ویرایش پیام بدون اینکه خطای تکراری بودن یا شبکه کار را خراب کند."""
+    try:
+        await message.edit_text(text, reply_markup=markup)
+    except RetryAfter as error:
+        log.warning("flood control: %s", error.retry_after)
+    except BadRequest as error:
+        if "not modified" not in str(error).lower():
+            log.warning("edit failed: %s", error)
+    except NetworkError as error:
+        log.warning("edit failed: %s", error)
+
+
+async def safe_delete(message) -> None:
+    try:
+        await message.delete()
+    except TelegramError:
+        pass
+
+
+# ═════════════════════════════ ارسال فایل ═════════════════════════════
+
+def media_kind(path: Path, as_file: bool) -> str:
+    if as_file:
+        return "document"
+    ext = path.suffix.lower()
+    if ext == ".mp4":
+        return "video"
+    if ext in (".mp3", ".m4a"):
+        return "audio"
+    if ext == ".gif":
+        return "animation"
+    if ext in (".jpg", ".jpeg", ".png") and path.stat().st_size <= MAX_PHOTO:
+        return "photo"
+    return "document"
+
+
+async def send_one(message, kind: str, media, caption: str | None) -> str:
+    """یک فایل را می‌فرستد و file_id آن را برمی‌گرداند."""
+    method = getattr(message, f"reply_{kind}")
+    kwargs = {"caption": caption, "read_timeout": 300, "write_timeout": 300}
+    if kind == "video":
+        kwargs["supports_streaming"] = True
+    sent = await method(media, **kwargs)
+    if kind == "photo":
+        return sent.photo[-1].file_id
+    attachment = sent.effective_attachment
+    return attachment.file_id
+
+
+def make_caption(title: str, url: str) -> str:
+    return f'<b>{esc(short(title, 200))}</b>\n<a href="{esc(url)}">لینک اصلی</a>'
+
+
+async def send_files(message, files: list[Path], job: Job, user: sqlite3.Row) -> list:
+    items = []
+    for index, path in enumerate(files):
+        job.check()
+        job.stage = f"در حال آپلود {index + 1} از {len(files)}"
+        kind = media_kind(path, bool(user["as_file"]))
+        caption = make_caption(job.title, job.url) if index == 0 and user["caption"] else None
+        if path.stat().st_size > MAX_UPLOAD:
+            await send_big(message, path, caption, job, bool(user["as_file"]))
+            continue
+        try:
+            with path.open("rb") as handle:
+                file_id = await send_one(message, kind, handle, caption)
+        except NetworkError as error:
+            if "too large" not in str(error).lower():
+                raise
+            if not big_uploader.enabled:
+                raise TooLarge() from error
+            await send_big(message, path, caption, job, bool(user["as_file"]))
+            continue
+        items.append([kind, file_id])
+    return items
+
+
+def cache_key(url: str, mode: str, as_file: bool) -> str:
+    return f"{mode}|{int(as_file)}|{normalize_url(url)}"
+
+
+async def send_cached(message, key: str, url: str, user: sqlite3.Row) -> str | None:
+    """اگر قبلاً آپلود شده، بدون دانلود دوباره بفرست."""
+    cached = db.cache_get(key)
+    if not cached:
+        return None
+    title, items = cached
+    try:
+        for index, (kind, file_id) in enumerate(items):
+            caption = make_caption(title, url) if index == 0 and user["caption"] else None
+            await send_one(message, kind, file_id, caption)
+    except BadRequest:
+        db.cache_drop(key)
+        return None
+    return title
+
+
+# ═════════════════════════════ اجرای دانلود ═════════════════════════════
+
+async def watch_progress(message, job: Job) -> None:
+    previous = ""
+    while True:
+        text = progress_text(job)
+        if text != previous:
+            await safe_edit(message, text, cancel_menu())
+            previous = text
+        await asyncio.sleep(PROGRESS_EVERY)
+
+
+def lower_modes(mode: str) -> list[str]:
+    """کیفیت انتخابی و همه کیفیت‌های پایین‌تر."""
+    if mode == "audio":
+        return ["audio"]
+    return [str(h) for h in HEIGHTS if h <= int(mode)]
+
+
+async def fetch_and_send(message, job: Job, user: sqlite3.Row) -> int:
+    """دانلود و ارسال؛ اگر بزرگ بود کیفیت را پایین می‌آورد. حجم کل را برمی‌گرداند."""
+    for mode in lower_modes(job.mode):
+        with tempfile.TemporaryDirectory(prefix="dlbot_") as folder:
+            job.percent = 0.0
+            job.stage = "در حال آماده‌سازی"
+            task = asyncio.create_task(
+                asyncio.to_thread(downloader.download, job, folder, mode)
+            )
+            try:
+                files = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                job.cancel.set()  # ربات در حال خاموش شدن است
+                raise
+            if not files:
+                raise TooLarge()
+            total = sum(p.stat().st_size for p in files)
+            too_big = any(p.stat().st_size > MAX_UPLOAD for p in files)
+            if too_big and not big_uploader.enabled:
+                log.info("too large at %s, trying lower", mode)
+                continue
+            try:
+                items = await send_files(message, files, job, user)
+            except TooLarge:
+                if len(files) > 1:  # تا آیتم‌ها دوباره ارسال نشوند
+                    raise
+                continue
+            key = cache_key(job.url, job.mode, bool(user["as_file"]))
+            if len(items) == len(files):  # فایل بزرگ کش نمی‌شود
+                db.cache_put(key, job.title, items)
+            return total
+    raise TooLarge()
+
+
+async def run_job(message, user_id: int, url: str, title: str, mode: str) -> None:
+    """کل مسیر یک درخواست: سهمیه، کش، صف، دانلود، ارسال و ثبت."""
+    user = db.user(user_id)
+    limit = daily_limit()
+    if limit and not is_admin(user_id) and db.used_today(user_id) >= limit:
+        await message.reply_text("سهم امروزت تموم شده. فردا دوباره امتحان کن.")
+        return
+    job = Job(user_id=user_id, url=url, mode=mode, title=title)
+    if not jobs.start(job):
+        await message.reply_text("یه دانلود فعال داری. صبر کن یا /cancel بزن.")
+        return
+
+    status = None
+    watcher = None
+    try:
+        key = cache_key(url, mode, bool(user["as_file"]))
+        cached_title = await send_cached(message, key, url, user)
+        if cached_title:
+            db.add_history(user_id, url, cached_title, mode, 0, True)
+            return
+        status = await message.reply_text("⏳ در صف…", reply_markup=cancel_menu())
+        async with jobs.slots:
+            job.check()
+            watcher = asyncio.create_task(watch_progress(status, job))
+            size = await fetch_and_send(message, job, user)
+        db.add_history(user_id, url, title, mode, size, True)
+        watcher.cancel()
+        await safe_delete(status)
+    except Exception as error:
+        if watcher:
+            watcher.cancel()
+        if isinstance(error, Cancelled):
+            text = "⛔️ لغو شد."
+        elif isinstance(error, TooLarge):
+            text = f"❌ فایل بزرگ‌تر از {human_size(MAX_UPLOAD)} است."
+        else:
+            log.exception("job failed: %s", url)
+            record_error(user_id, url, error)
+            text = f"❌ {explain_error(error)}"
+        db.add_history(user_id, url, title, mode, 0, False)
+        if status:
+            await safe_edit(status, text)
+        else:
+            await message.reply_text(text)
+    finally:
+        if watcher:
+            watcher.cancel()
+        jobs.finish(job)
+
+
+# ═════════════════════════════ درخواست‌های معلق ═════════════════════════════
+
+def remember(context: ContextTypes.DEFAULT_TYPE, info: MediaInfo) -> str:
+    pending = context.user_data.setdefault("pending", {})
+    now = time.time()
+    for key in [k for k, (_, at) in pending.items() if now - at > PENDING_TTL]:
+        del pending[key]
+    key = secrets.token_hex(4)
+    pending[key] = (info, now)
+    return key
+
+
+def recall(context: ContextTypes.DEFAULT_TYPE, key: str) -> MediaInfo | None:
+    entry = context.user_data.get("pending", {}).get(key)
+    if not entry or time.time() - entry[1] > PENDING_TTL:
+        return None
+    return entry[0]
+
+
+# ═════════════════════════════ دستورها ═════════════════════════════
+
+@guarded()
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await reply(update, welcome_text(user.first_name),
+                reply_markup=main_menu(is_admin(user.id)))
+
+
+@guarded()
+async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await reply(update, HELP_TEXT, reply_markup=back_menu())
+
+
+async def cmd_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if is_private(update):
+        await reply(update, f"آیدی عددی تو: <code>{update.effective_user.id}</code>")
+
+
+@guarded()
+async def cmd_ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    started = time.perf_counter()
+    message = await reply(update, "🏓")
+    elapsed = (time.perf_counter() - started) * 1000
+    await safe_edit(message, f"🏓 {elapsed:.0f} ms")
+
+
+@guarded()
+async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = db.user(update.effective_user.id)
+    await reply(update, settings_text(), reply_markup=settings_menu(user))
+
+
+@guarded()
+async def cmd_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    text, has_items = history_text(update.effective_user.id)
+    await reply(update, text, reply_markup=history_menu(has_items))
+
+
+@guarded()
+async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await reply(update, stats_text(update.effective_user.id), reply_markup=back_menu())
+
+
+@guarded()
+async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if context.user_data.pop("awaiting", None):
+        await reply(update, "لغو شد.")
+    elif jobs.cancel(update.effective_user.id):
+        await reply(update, "در حال لغو…")
+    else:
+        await reply(update, "دانلود فعالی نداری.")
+
+
+def parse_id(args: list[str]) -> int | None:
+    if args and args[0].isdigit():
+        return int(args[0])
+    return None
+
+
+# ═════════════════════════════ دریافت لینک ═════════════════════════════
+
+@guarded()
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    user_id = update.effective_user.id
+    if await handle_admin_input(update, context):
+        return
+    url = extract_url(message.text or message.caption)
+    if not url:
+        await reply(update, "یه لینک کامل بفرست که با http شروع بشه.",
+                    reply_markup=main_menu(is_admin(user_id)))
+        return
+    if not await asyncio.to_thread(is_public_url, url):
+        await reply(update, "این لینک قابل دانلود نیست.")
+        return
+
+    status = await reply(update, "🔎 در حال بررسی لینک…")
+    try:
+        info = await asyncio.to_thread(downloader.probe, url)
+    except Exception as error:
+        log.warning("probe failed: %s | %s", url, error)
+        await safe_delete(status)
+        quality = db.user(user_id)["quality"]
+        title = urlsplit(url).hostname or "media"
+        await run_job(message, user_id, url, title, "720" if quality == "ask" else quality)
+        return
+
+    if info.is_live:
+        await safe_edit(status, "پخش زنده رو دانلود نمی‌کنم.")
+        return
+
+    user = db.user(user_id)
+    if user["quality"] != "ask":
+        await safe_delete(status)
+        await run_job(message, user_id, info.url, info.title, user["quality"])
+        return
+
+    key = remember(context, info)
+    await safe_edit(status, info_text(info), quality_menu(key, info))
+
+
+# ═════════════════════════════ دکمه‌ها ═════════════════════════════
+
+@guarded()
+async def on_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    user = update.effective_user
+    page = query.data.split(":", 1)[1]
+    if page == "home":
+        await safe_edit(query.message, welcome_text(user.first_name),
+                        main_menu(is_admin(user.id)))
+    elif page == "help":
+        await safe_edit(query.message, HELP_TEXT, back_menu())
+    elif page == "stats":
+        await safe_edit(query.message, stats_text(user.id), back_menu())
+    elif page == "history":
+        text, has_items = history_text(user.id)
+        await safe_edit(query.message, text, history_menu(has_items))
+    elif page == "settings":
+        await safe_edit(query.message, settings_text(), settings_menu(db.user(user.id)))
+    elif page == "admin" and is_admin(user.id):
+        await safe_edit(query.message, "<b>👑 پنل مدیریت</b>", admin_menu())
+
+
+@guarded()
+async def on_setting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    user_id = update.effective_user.id
+    _, column, value = query.data.split(":")
+    if column == "quality":
+        if value not in QUALITY_NAMES:
+            await query.answer()
+            return
+        db.set_setting(user_id, column, value)
+    else:
+        current = db.user(user_id)[column]
+        db.set_setting(user_id, column, 0 if current else 1)
+    await query.answer("ذخیره شد ✅")
+    await safe_edit(query.message, settings_text(), settings_menu(db.user(user_id)))
+
+
+@guarded()
+async def on_history_clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    db.clear_history(update.effective_user.id)
+    await query.answer("پاک شد")
+    await safe_edit(query.message, "تاریخچه پاک شد.", back_menu())
+
+
+@guarded()
+async def on_download(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    _, key, mode = query.data.split(":")
+    info = recall(context, key)
+    if not info or mode not in QUALITY_NAMES or mode == "ask":
+        await query.answer("منقضی شده؛ لینک رو دوباره بفرست.", show_alert=True)
+        return
+    await query.answer("شروع شد")
+    await run_job(query.message, update.effective_user.id, info.url, info.title, mode)
+
+
+@guarded()
+async def on_extra(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    action, key = query.data.split(":")
+    if action == "close":
+        context.user_data.get("pending", {}).pop(key, None)
+        await query.answer()
+        await safe_delete(query.message)
+        return
+    info = recall(context, key)
+    if not info:
+        await query.answer("منقضی شده؛ لینک رو دوباره بفرست.", show_alert=True)
+        return
+    await query.answer()
+    if action == "info":
+        await query.message.reply_text(
+            f"{info_text(info)}\n\n🔗 <code>{esc(info.url)}</code>"
+        )
+    elif action == "thumb":
+        try:
+            await query.message.reply_photo(info.thumbnail)
+        except TelegramError:
+            await query.message.reply_text("کاور قابل ارسال نیست.")
+
+
+@guarded()
+async def on_cancel_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    cancelled = jobs.cancel(update.effective_user.id)
+    await update.callback_query.answer("در حال لغو…" if cancelled else "کار فعالی نیست")
+
+
+# ═════════════════════════════ تنظیمات پویا ═════════════════════════════
+
+EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS config (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bans (
+    user_id     INTEGER PRIMARY KEY,
+    reason      TEXT NOT NULL DEFAULT '',
+    created_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admins (
+    user_id     INTEGER PRIMARY KEY,
+    created_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS errors (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    url         TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tickets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    text        TEXT NOT NULL,
+    answered    INTEGER NOT NULL DEFAULT 0,
+    created_at  REAL NOT NULL
+);
+"""
+
+CONFIG_DEFAULTS = {
+    "maintenance": "0",
+    "daily_limit": "20",     # صفر یعنی نامحدود
+    "channel": "",           # عضویت اجباری، مثل @mychannel
+    "welcome": "",           # متن خوش‌آمد دلخواه
+}
+
+with closing(db._connect()) as _connection, _connection:
+    _connection.executescript(EXTRA_SCHEMA)
+
+
+def get_config(key: str) -> str:
+    row = db._one("SELECT value FROM config WHERE key = ?", (key,))
+    return row["value"] if row else CONFIG_DEFAULTS[key]
+
+
+def set_config(key: str, value: str) -> None:
+    db._run("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
+
+
+def daily_limit() -> int:
+    return int(get_config("daily_limit"))
+
+
+# ═════════════════════════════ نقش‌ها و مسدودی ═════════════════════════════
+
+def is_admin(user_id: int) -> bool:
+    if user_id == OWNER_ID:
+        return True
+    return db._one("SELECT 1 FROM admins WHERE user_id = ?", (user_id,)) is not None
+
+
+def admin_ids() -> list[int]:
+    rows = db._all("SELECT user_id FROM admins")
+    return [OWNER_ID] + [r["user_id"] for r in rows if r["user_id"] != OWNER_ID]
+
+
+def add_admin(user_id: int) -> None:
+    db._run("INSERT OR IGNORE INTO admins VALUES (?, ?)", (user_id, time.time()))
+
+
+def remove_admin(user_id: int) -> bool:
+    return db._run("DELETE FROM admins WHERE user_id = ?", (user_id,)) > 0
+
+
+def is_banned(user_id: int) -> bool:
+    return db._one("SELECT 1 FROM bans WHERE user_id = ?", (user_id,)) is not None
+
+
+def ban(user_id: int, reason: str = "") -> bool:
+    if is_admin(user_id):
+        return False
+    db._run("INSERT OR REPLACE INTO bans VALUES (?, ?, ?)",
+            (user_id, reason, time.time()))
+    jobs.cancel(user_id)
+    return True
+
+
+def unban(user_id: int) -> bool:
+    return db._run("DELETE FROM bans WHERE user_id = ?", (user_id,)) > 0
+
+
+# ═════════════════════════════ ضد اسپم ═════════════════════════════
+
+class RateLimiter:
+    """حداکثر limit درخواست در هر window ثانیه برای هر کاربر."""
+
+    def __init__(self, limit: int = 8, window: float = 20.0):
+        self.limit = limit
+        self.window = window
+        self.hits: dict[int, list[float]] = {}
+
+    def allow(self, user_id: int, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        recent = [t for t in self.hits.get(user_id, []) if now - t < self.window]
+        allowed = len(recent) < self.limit
+        if allowed:
+            recent.append(now)
+        self.hits[user_id] = recent
+        return allowed
+
+
+limiter = RateLimiter()
+
+
+# ═════════════════════════════ امنیت لینک ═════════════════════════════
+
+def is_public_url(url: str) -> bool:
+    """جلوی لینک‌هایی که به شبکه داخلی گوشی یا مودم اشاره می‌کنند."""
+    try:
+        host = urlsplit(url).hostname
+        if not host:
+            return False
+        addresses = socket.getaddrinfo(host, None)
+    except (ValueError, OSError):
+        return False
+    for entry in addresses:
+        address = ipaddress.ip_address(entry[4][0].split("%")[0])
+        if address.is_private or address.is_loopback or address.is_link_local:
+            # بعضی VPNها آدرس ساختگی 198.18.x.x می‌دهند؛ آن‌ها مجازند
+            if address not in ipaddress.ip_network("198.18.0.0/15"):
+                return False
+    return True
+
+
+# ═════════════════════════════ عضویت اجباری ═════════════════════════════
+
+async def is_member(context: ContextTypes.DEFAULT_TYPE, user_id: int) -> bool:
+    channel = get_config("channel")
+    if not channel or is_admin(user_id):
+        return True
+    try:
+        member = await context.bot.get_chat_member(channel, user_id)
+    except TelegramError as error:
+        log.warning("membership check failed (bot must be channel admin): %s", error)
+        return True
+    return member.status not in ("left", "kicked")
+
+
+def join_menu() -> InlineKeyboardMarkup:
+    name = get_config("channel").lstrip("@")
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 عضویت در کانال", url=f"https://t.me/{name}")],
+        [button("✅ عضو شدم", "joined")],
+    ])
+
+
+async def on_joined(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not is_private(update):
+        return
+    if await is_member(context, update.effective_user.id):
+        await query.answer("ممنون ✅")
+        await safe_edit(query.message, "حالا لینکت رو بفرست.")
+    else:
+        await query.answer("هنوز عضو نشدی.", show_alert=True)
+
+
+# ═════════════════════════════ آپلود فایل بزرگ ═════════════════════════════
+
+class BigUploader:
+    """آپلود تا حدود ۲ گیگ با MTProto (کتابخانه Telethon)."""
+
+    def __init__(self):
+        self.client = None
+        self.lock = asyncio.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(TelegramClient and API_ID and API_HASH)
+
+    async def connect(self):
+        async with self.lock:
+            if self.client is None or not self.client.is_connected():
+                session = str(Path.home() / "dlbot_upload")
+                client = TelegramClient(session, API_ID, API_HASH, receive_updates=False)
+                await client.start(bot_token=TOKEN)
+                self.client = client
+        return self.client
+
+    async def send(self, chat_id: int, path: Path, caption: str | None,
+                   job: Job, as_file: bool) -> None:
+        client = await self.connect()
+
+        def progress(current: int, total: int) -> None:
+            job.check()
+            job.done_bytes = current
+            job.percent = current * 100 / total if total else 0
+
+        await client.send_file(
+            chat_id,
+            str(path),
+            caption=caption or "",
+            parse_mode="html",
+            force_document=as_file,
+            supports_streaming=path.suffix.lower() == ".mp4",
+            progress_callback=progress,
+        )
+
+    async def close(self) -> None:
+        if self.client:
+            await self.client.disconnect()
+
+
+big_uploader = BigUploader()
+
+
+def split_file(path: Path, part_size: int) -> list[Path]:
+    """تقسیم فایل خیلی بزرگ به چند تکه، بدون بارگذاری کل فایل در حافظه."""
+    parts: list[Path] = []
+    block = 1024 * 1024
+    with path.open("rb") as source:
+        number = 1
+        while True:
+            target = path.with_name(f"{path.name}.{number:03d}")
+            written = 0
+            with target.open("wb") as output:
+                while written < part_size:
+                    data = source.read(min(block, part_size - written))
+                    if not data:
+                        break
+                    output.write(data)
+                    written += len(data)
+            if not written:
+                target.unlink()
+                break
+            parts.append(target)
+            number += 1
+    return parts
+
+
+def check_disk() -> None:
+    if shutil.disk_usage(tempfile.gettempdir()).free < MIN_FREE_DISK:
+        raise OSError("no space left")
+
+
+async def send_big(message, path: Path, caption: str | None, job: Job,
+                   as_file: bool) -> None:
+    if path.stat().st_size <= MTPROTO_LIMIT:
+        await big_uploader.send(message.chat_id, path, caption, job, as_file)
+        return
+    check_disk()
+    parts = await asyncio.to_thread(split_file, path, MTPROTO_LIMIT)
+    path.unlink()
+    for number, part in enumerate(parts, 1):
+        job.stage = f"آپلود تکه {number} از {len(parts)}"
+        note = f"تکه {number} از {len(parts)}. برای پخش، تکه‌ها را به ترتیب به هم بچسبان."
+        await big_uploader.send(message.chat_id, part, note, job, True)
+
+
+# ═════════════════════════════ ثبت خطا ═════════════════════════════
+
+def record_error(user_id: int, url: str, error: Exception) -> None:
+    text = str(error)[:500].replace(TOKEN, "***")
+    db._run(
+        "INSERT INTO errors (user_id, url, message, created_at) VALUES (?, ?, ?, ?)",
+        (user_id, url, text, time.time()),
+    )
+    db._run("DELETE FROM errors WHERE id <= (SELECT MAX(id) FROM errors) - 200")
+
+
+# ═════════════════════════════ کوئری‌های مدیریت ═════════════════════════════
+
+PAGE_SIZE = 8
+
+
+def users_page(page: int) -> tuple[list, int]:
+    total = db._one("SELECT COUNT(*) AS n FROM users")["n"]
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = max(0, min(page, pages - 1))
+    rows = db._all(
+        "SELECT * FROM users ORDER BY joined_at DESC LIMIT ? OFFSET ?",
+        (PAGE_SIZE, page * PAGE_SIZE),
+    )
+    return rows, pages
+
+
+def search_users(term: str) -> list:
+    return db._all(
+        "SELECT * FROM users WHERE CAST(user_id AS TEXT) = ? OR name LIKE ? LIMIT 10",
+        (term, f"%{term}%"),
+    )
+
+
+def all_user_ids() -> list[int]:
+    rows = db._all(
+        "SELECT user_id FROM users WHERE user_id NOT IN (SELECT user_id FROM bans)"
+    )
+    return [r["user_id"] for r in rows]
+
+
+def overview() -> dict:
+    day = time.time() - 86400
+    week = time.time() - 7 * 86400
+    one = lambda sql, *args: db._one(sql, args)["n"]
+    return {
+        "users": one("SELECT COUNT(*) AS n FROM users"),
+        "new_day": one("SELECT COUNT(*) AS n FROM users WHERE joined_at > ?", day),
+        "new_week": one("SELECT COUNT(*) AS n FROM users WHERE joined_at > ?", week),
+        "active": one(
+            "SELECT COUNT(DISTINCT user_id) AS n FROM history WHERE created_at > ?", day
+        ),
+        "today": one("SELECT COUNT(*) AS n FROM history WHERE created_at > ?", day),
+        "total": one("SELECT COUNT(*) AS n FROM history"),
+        "ok": one("SELECT COALESCE(SUM(ok), 0) AS n FROM history"),
+        "bytes": one("SELECT COALESCE(SUM(size), 0) AS n FROM history"),
+        "banned": one("SELECT COUNT(*) AS n FROM bans"),
+        "tickets": one("SELECT COUNT(*) AS n FROM tickets WHERE answered = 0"),
+    }
+
+
+def top_sites(limit: int = 10) -> list[tuple[str, int]]:
+    counts: dict[str, int] = {}
+    for row in db._all("SELECT url FROM history WHERE ok = 1 AND url != ''"):
+        host = (urlsplit(row["url"]).hostname or "?").removeprefix("www.")
+        counts[host] = counts.get(host, 0) + 1
+    return sorted(counts.items(), key=lambda item: -item[1])[:limit]
+
+
+def top_users(limit: int = 10) -> list:
+    return db._all(
+        "SELECT h.user_id, u.name, COUNT(*) AS n, SUM(h.size) AS size "
+        "FROM history h LEFT JOIN users u ON u.user_id = h.user_id "
+        "WHERE h.ok = 1 GROUP BY h.user_id ORDER BY n DESC LIMIT ?",
+        (limit,),
+    )
+
+
+def export_users_csv(folder: str) -> Path:
+    path = Path(folder) / "users.csv"
+    with path.open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["user_id", "name", "joined", "banned"])
+        for row in db._all("SELECT * FROM users ORDER BY joined_at"):
+            name = row["name"]
+            if name.startswith(("=", "+", "-", "@")):
+                name = "'" + name  # جلوگیری از اجرای فرمول در اکسل
+            joined = time.strftime("%Y-%m-%d %H:%M", time.localtime(row["joined_at"]))
+            writer.writerow([row["user_id"], name, joined, int(is_banned(row["user_id"]))])
+    return path
+
+
+def backup_database(folder: str) -> Path:
+    path = Path(folder) / f"dlbot-backup-{int(time.time())}.db"
+    with closing(db._connect()) as source, closing(sqlite3.connect(path)) as target:
+        source.backup(target)
+    return path
+
+
+# ═════════════════════════════ پنل مدیریت ═════════════════════════════
+
+def admin_menu() -> InlineKeyboardMarkup:
+    maintenance = "روشن" if get_config("maintenance") == "1" else "خاموش"
+    return InlineKeyboardMarkup([
+        [button("📈 داشبورد", "admin:stats"), button("👥 کاربران", "admin:users:0")],
+        [button("🏆 کاربران برتر", "admin:topusers"), button("🌐 سایت‌ها", "admin:sites")],
+        [button("📣 پیام همگانی", "admin:broadcast"), button("✉️ پیام‌ها", "admin:tickets")],
+        [button("⛔️ مسدودها", "admin:bans"), button("👮 ادمین‌ها", "admin:admins")],
+        [button(f"🛠 تعمیرات: {maintenance}", "admin:maintenance"),
+         button("🎚 سهمیه", "admin:limit")],
+        [button("📢 کانال اجباری", "admin:channel"), button("👋 متن خوش‌آمد", "admin:welcome")],
+        [button("🖥 وضعیت", "admin:system"), button("🐞 خطاها", "admin:errors")],
+        [button("📄 خروجی CSV", "admin:export"), button("💾 بکاپ", "admin:backup")],
+        [button("🔄 دانلودهای فعال", "admin:jobs"), button("🧹 کش", "admin:cache")],
+        [button("🔙 برگشت", "menu:home")],
+    ])
+
+
+def admin_back() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[button("🔙 پنل", "admin:home")]])
+
+
+def users_keyboard(rows: list, page: int, pages: int) -> InlineKeyboardMarkup:
+    keys = [
+        [button(
+            f"{'⛔️ ' if is_banned(r['user_id']) else ''}"
+            f"{short(r['name'], 25) or r['user_id']}",
+            f"admin:user:{r['user_id']}",
+        )]
+        for r in rows
+    ]
+    nav = []
+    if page > 0:
+        nav.append(button("◀️ قبلی", f"admin:users:{page - 1}"))
+    nav.append(button(f"{page + 1}/{pages}", "admin:noop"))
+    if page < pages - 1:
+        nav.append(button("بعدی ▶️", f"admin:users:{page + 1}"))
+    keys.append(nav)
+    keys.append([button("🔎 جستجو", "admin:search"), button("🔙 پنل", "admin:home")])
+    return InlineKeyboardMarkup(keys)
+
+
+def user_card(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    user = db.user(user_id)
+    if not user:
+        return "کاربر پیدا نشد.", admin_back()
+    stats = db.stats(user_id)
+    joined = time.strftime("%Y-%m-%d", time.localtime(user["joined_at"]))
+    role = "مالک" if user_id == OWNER_ID else "ادمین" if is_admin(user_id) else "کاربر"
+    text = (
+        f"<b>{esc(user['name'])}</b>\n"
+        f"🆔 <code>{user_id}</code>\n"
+        f"🎭 {role}\n"
+        f"📅 عضویت: {joined}\n"
+        f"📥 موفق: {stats['success']} از {stats['total']}\n"
+        f"📦 {human_size(stats['size']) if stats['size'] else '0'}\n"
+        f"⛔️ مسدود: {'بله' if is_banned(user_id) else 'خیر'}"
+    )
+    toggle = (
+        button("✅ رفع مسدودی", f"admin:unban:{user_id}")
+        if is_banned(user_id)
+        else button("⛔️ مسدود کردن", f"admin:ban:{user_id}")
+    )
+    keys = [
+        [toggle, button("✉️ پیام", f"admin:msg:{user_id}")],
+        [button("🔙 کاربران", "admin:users:0")],
+    ]
+    return text, InlineKeyboardMarkup(keys)
+
+
+def dashboard_text() -> str:
+    o = overview()
+    rate = o["ok"] * 100 / o["total"] if o["total"] else 0
+    return (
+        "<b>داشبورد</b>\n\n"
+        f"👥 کاربران: {o['users']}\n"
+        f"🆕 امروز: {o['new_day']} | هفته: {o['new_week']}\n"
+        f"🔥 فعال امروز: {o['active']}\n"
+        f"📥 درخواست امروز: {o['today']}\n"
+        f"Σ کل: {o['total']} ({rate:.0f}% موفق)\n"
+        f"📦 حجم: {human_size(o['bytes']) if o['bytes'] else '0'}\n"
+        f"⛔️ مسدود: {o['banned']}\n"
+        f"✉️ پیام بی‌پاسخ: {o['tickets']}"
+    )
+
+
+def listing(title: str, lines: list[str]) -> str:
+    return f"<b>{title}</b>\n\n" + ("\n".join(lines) or "خالیه.")
+
+
+PROMPTS = {
+    "broadcast": "پیامی که برای همه بره رو بفرست (متن، عکس، ویدیو...).",
+    "search": "آیدی عددی یا بخشی از اسم رو بفرست.",
+    "limit": "تعداد دانلود مجاز هر نفر در ۲۴ ساعت رو بفرست. 0 یعنی نامحدود.",
+    "channel": "آیدی کانال مثل @mychannel رو بفرست (ربات باید ادمینش باشه). برای حذف: -",
+    "welcome": "متن خوش‌آمد جدید رو بفرست. برای حالت پیش‌فرض: -",
+    "admin": "آیدی عددی ادمین جدید رو بفرست.",
+}
+
+
+async def ask(query, context: ContextTypes.DEFAULT_TYPE, action: str, text: str) -> None:
+    """منتظر پیام بعدی ادمین بمان."""
+    context.user_data["awaiting"] = action
+    await safe_edit(query.message, f"{text}\n\nلغو: /cancel", admin_back())
+
+
+async def send_temp_file(message, builder) -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        path = builder(folder)
+        with path.open("rb") as handle:
+            await message.reply_document(handle, filename=path.name)
+
+
+async def on_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    user_id = update.effective_user.id
+    if not is_private(update) or not is_admin(user_id):
+        await query.answer("دسترسی نداری", show_alert=True)
+        return
+    parts = query.data.split(":")
+    action = parts[1]
+    argument = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+    owner_only = {"admins", "addadmin", "deladmin", "backup", "export"}
+    if action in owner_only and user_id != OWNER_ID:
+        await query.answer("فقط مالک ربات", show_alert=True)
+        return
+    await query.answer()
+    context.user_data.pop("awaiting", None)
+    message = query.message
+
+    if action == "home":
+        await safe_edit(message, "<b>👑 پنل مدیریت</b>", admin_menu())
+    elif action == "stats":
+        await safe_edit(message, dashboard_text(), admin_back())
+    elif action == "users":
+        rows, pages = users_page(argument)
+        page = max(0, min(argument, pages - 1))
+        await safe_edit(message, "<b>کاربران</b>", users_keyboard(rows, page, pages))
+    elif action == "user":
+        await safe_edit(message, *user_card(argument))
+    elif action in ("ban", "unban"):
+        ban(argument) if action == "ban" else unban(argument)
+        await safe_edit(message, *user_card(argument))
+    elif action == "msg":
+        await ask(query, context, f"msg:{argument}", "پیامت برای این کاربر رو بنویس.")
+    elif action in ("broadcast", "search", "limit", "channel", "welcome"):
+        await ask(query, context, action, PROMPTS[action])
+    elif action == "topusers":
+        lines = [
+            f"{i}. {esc(short(r['name'] or str(r['user_id']), 25))}: {r['n']}"
+            for i, r in enumerate(top_users(), 1)
+        ]
+        await safe_edit(message, listing("کاربران برتر", lines), admin_back())
+    elif action == "sites":
+        lines = [f"{esc(host)}: {count}" for host, count in top_sites()]
+        await safe_edit(message, listing("سایت‌های پرطرفدار", lines), admin_back())
+    elif action == "bans":
+        rows = db._all("SELECT * FROM bans ORDER BY created_at DESC LIMIT 30")
+        lines = [f"<code>/unban {r['user_id']}</code> {esc(r['reason'])}" for r in rows]
+        await safe_edit(message, listing("مسدودها", lines), admin_back())
+    elif action == "admins":
+        lines = [f"<code>{i}</code>" for i in admin_ids()]
+        keys = [[button("➕ ادمین جدید", "admin:addadmin")]]
+        keys += [[button(f"➖ حذف {i}", f"admin:deladmin:{i}")]
+                 for i in admin_ids() if i != OWNER_ID]
+        keys.append([button("🔙 پنل", "admin:home")])
+        await safe_edit(message, listing("ادمین‌ها", lines), InlineKeyboardMarkup(keys))
+    elif action == "addadmin":
+        await ask(query, context, "admin", PROMPTS["admin"])
+    elif action == "deladmin":
+        remove_admin(argument)
+        await safe_edit(message, "حذف شد.", admin_back())
+    elif action == "maintenance":
+        set_config("maintenance", "0" if get_config("maintenance") == "1" else "1")
+        await safe_edit(message, "<b>👑 پنل مدیریت</b>", admin_menu())
+    elif action == "tickets":
+        rows = db._all("SELECT * FROM tickets WHERE answered = 0 ORDER BY id LIMIT 10")
+        lines = [
+            f"<code>/answer {r['id']}</code> {esc(short(r['text'], 150))}" for r in rows
+        ]
+        await safe_edit(message, listing("پیام‌های کاربران", lines), admin_back())
+    elif action == "system":
+        big = "فعال" if big_uploader.enabled else "غیرفعال"
+        await safe_edit(message, f"{system_text()}\n🐘 فایل بزرگ: {big}", admin_back())
+    elif action == "errors":
+        rows = db._all("SELECT * FROM errors ORDER BY id DESC LIMIT 6")
+        lines = [f"• {esc(short(r['message'], 200))}" for r in rows]
+        await safe_edit(message, listing("آخرین خطاها", lines), admin_back())
+    elif action == "export":
+        await send_temp_file(message, export_users_csv)
+    elif action == "backup":
+        await send_temp_file(message, backup_database)
+    elif action == "jobs":
+        lines = [
+            f"<code>{uid}</code> {job.stage} {job.percent:.0f}% {esc(short(job.title, 30))}"
+            for uid, job in jobs.active.items()
+        ]
+        keys = [[button(f"⛔️ لغو {uid}", f"admin:kill:{uid}")] for uid in jobs.active]
+        keys.append([button("🔄 تازه‌سازی", "admin:jobs"), button("🔙 پنل", "admin:home")])
+        await safe_edit(message, listing("دانلودهای فعال", lines), InlineKeyboardMarkup(keys))
+    elif action == "kill":
+        jobs.cancel(argument)
+        await safe_edit(message, "دستور لغو داده شد.", admin_back())
+    elif action == "cache":
+        await safe_edit(message, f"🧹 {db.cache_clear()} مورد پاک شد.", admin_back())
+
+
+async def broadcast(context: ContextTypes.DEFAULT_TYPE, source) -> None:
+    targets = all_user_ids()
+    status = await source.reply_text(f"📣 ارسال به {len(targets)} نفر شروع شد…")
+    sent = failed = 0
+    for target in targets:
+        for _ in range(2):
+            try:
+                await context.bot.copy_message(target, source.chat_id, source.message_id)
+                sent += 1
+                break
+            except RetryAfter as error:
+                delay = error.retry_after
+                await asyncio.sleep(getattr(delay, "total_seconds", lambda: delay)() + 1)
+            except TelegramError:
+                failed += 1
+                break
+        await asyncio.sleep(0.05)
+    await safe_edit(status, f"📣 تمام شد.\nموفق: {sent}\nناموفق: {failed}")
+
+
+async def handle_admin_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """اگر ادمین در حال پاسخ به یک سوال پنل است، اینجا مصرف می‌شود."""
+    action = context.user_data.get("awaiting")
+    user_id = update.effective_user.id
+    if not action or not is_admin(user_id):
+        return False
+    del context.user_data["awaiting"]
+    message = update.effective_message
+    text = (message.text or "").strip()
+
+    if action == "broadcast":
+        context.application.create_task(broadcast(context, message))
+    elif action == "search":
+        lines = [
+            f"<code>/user {r['user_id']}</code> {esc(r['name'])}"
+            for r in search_users(text)
+        ]
+        await reply(update, listing("نتیجه", lines))
+    elif action == "limit":
+        if text.isdigit():
+            set_config("daily_limit", str(int(text)))
+            await reply(update, "✅ ذخیره شد.", reply_markup=admin_back())
+        else:
+            await reply(update, "باید عدد باشه.", reply_markup=admin_back())
+    elif action == "channel":
+        if text == "-" or re.fullmatch(r"@[A-Za-z]\w{3,}", text):
+            set_config("channel", "" if text == "-" else text)
+            await reply(update, "✅ ذخیره شد.", reply_markup=admin_back())
+        else:
+            await reply(update, "فرمت درست نیست.", reply_markup=admin_back())
+    elif action == "welcome":
+        set_config("welcome", "" if text == "-" else text[:1000])
+        await reply(update, "✅ ذخیره شد.", reply_markup=admin_back())
+    elif action == "admin" and user_id == OWNER_ID:
+        if text.isdigit():
+            add_admin(int(text))
+            unban(int(text))
+            await reply(update, "✅ اضافه شد.", reply_markup=admin_back())
+        else:
+            await reply(update, "آیدی باید عدد باشه.", reply_markup=admin_back())
+    elif action.startswith("msg:"):
+        try:
+            await context.bot.copy_message(
+                int(action[4:]), message.chat_id, message.message_id
+            )
+            await reply(update, "✅ فرستاده شد.")
+        except TelegramError:
+            await reply(update, "❌ ارسال نشد.")
+    return True
+
+
+# ═════════════════════════════ دستورهای تازه ═════════════════════════════
+
+@guarded()
+async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if is_admin(update.effective_user.id):
+        await reply(update, "<b>👑 پنل مدیریت</b>", reply_markup=admin_menu())
+
+
+@guarded()
+async def cmd_user(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    target = parse_id(context.args)
+    if is_admin(update.effective_user.id) and target:
+        text, keys = user_card(target)
+        await reply(update, text, reply_markup=keys)
+
+
+@guarded()
+async def cmd_ban(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    target = parse_id(context.args)
+    if not is_admin(update.effective_user.id):
+        return
+    if target is None:
+        await reply(update, "مثال: <code>/ban 123456 دلیل</code>")
+    elif ban(target, " ".join(context.args[1:])[:200]):
+        await reply(update, "⛔️ مسدود شد.")
+    else:
+        await reply(update, "ادمین رو نمی‌شه مسدود کرد.")
+
+
+@guarded()
+async def cmd_unban(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    target = parse_id(context.args)
+    if is_admin(update.effective_user.id) and target:
+        await reply(update, "✅ رفع شد." if unban(target) else "مسدود نبود.")
+
+
+@guarded()
+async def cmd_support(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    text = " ".join(context.args)[:1000]
+    if not text:
+        await reply(update, "پیامت رو این‌طور بفرست:\n<code>/support متن پیام</code>")
+        return
+    user_id = update.effective_user.id
+    pending = db._one(
+        "SELECT COUNT(*) AS n FROM tickets WHERE user_id = ? AND answered = 0", (user_id,)
+    )["n"]
+    if pending >= 3:
+        await reply(update, "چند پیام بی‌پاسخ داری؛ لطفاً صبر کن.")
+        return
+    db._run("INSERT INTO tickets (user_id, text, created_at) VALUES (?, ?, ?)",
+            (user_id, text, time.time()))
+    await reply(update, "✅ پیامت برای پشتیبانی ثبت شد.")
+    for admin in admin_ids():
+        try:
+            await context.bot.send_message(
+                admin, f"✉️ پیام جدید از <code>{user_id}</code>\nپنل ← پیام‌ها"
+            )
+        except TelegramError:
+            pass
+
+
+@guarded()
+async def cmd_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update.effective_user.id):
+        return
+    ticket_id = parse_id(context.args)
+    answer = " ".join(context.args[1:])
+    ticket = db._one("SELECT * FROM tickets WHERE id = ?", (ticket_id or 0,))
+    if not ticket or not answer:
+        await reply(update, "مثال: <code>/answer 3 متن جواب</code>")
+        return
+    try:
+        await context.bot.send_message(
+            ticket["user_id"], f"📩 <b>پاسخ پشتیبانی</b>\n\n{esc(answer)}"
+        )
+    except TelegramError:
+        await reply(update, "❌ ارسال نشد.")
+        return
+    db._run("UPDATE tickets SET answered = 1 WHERE id = ?", (ticket_id,))
+    await reply(update, "✅ جواب داده شد.")
+
+
+# ═════════════════════════════ راه‌اندازی ═════════════════════════════
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if isinstance(context.error, NetworkError):
+        log.warning("network: %s", context.error)
+        return
+    log.error("unhandled error", exc_info=context.error)
+
+
+async def post_shutdown(app: Application) -> None:
+    await big_uploader.close()
+
+
+async def post_init(app: Application) -> None:
+    commands = [
+        BotCommand("start", "شروع"),
+        BotCommand("menu", "منوی اصلی"),
+        BotCommand("settings", "تنظیمات"),
+        BotCommand("history", "تاریخچه"),
+        BotCommand("stats", "آمار من"),
+        BotCommand("cancel", "لغو دانلود"),
+        BotCommand("support", "پشتیبانی"),
+        BotCommand("help", "راهنما"),
+    ]
+    await app.bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+    me = await app.bot.get_me()
+    log.info("bot @%s is running (ffmpeg=%s)", me.username, HAS_FFMPEG)
+
+
+def register(app: Application) -> None:
+    private = filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
+    commands = {
+        ("start", "menu"): cmd_start,
+        "help": cmd_help,
+        "id": cmd_id,
+        "ping": cmd_ping,
+        "settings": cmd_settings,
+        "history": cmd_history,
+        "stats": cmd_stats,
+        "cancel": cmd_cancel,
+        "admin": cmd_admin,
+        "user": cmd_user,
+        "ban": cmd_ban,
+        "unban": cmd_unban,
+        "support": cmd_support,
+        "answer": cmd_answer,
+    }
+    for name, handler in commands.items():
+        app.add_handler(CommandHandler(name, handler, filters=private))
+
+    app.add_handler(MessageHandler(
+        private & ~filters.COMMAND & ~filters.StatusUpdate.ALL, on_text
+    ))
+
+    callbacks = (
+        (r"^menu:", on_menu),
+        (r"^set:", on_setting),
+        (r"^history:clear$", on_history_clear),
+        (r"^dl:", on_download),
+        (r"^(info|thumb|close):", on_extra),
+        (r"^cancel$", on_cancel_button),
+        (r"^admin:", on_admin),
+        (r"^joined$", on_joined),
+    )
+    for pattern, handler in callbacks:
+        app.add_handler(CallbackQueryHandler(handler, pattern=pattern))
+
+    app.add_error_handler(on_error)
+
+
+def main() -> None:
+    if TOKEN == "PUT_TOKEN_HERE":
+        raise SystemExit("توکن رو در بخش تنظیمات بذار.")
+    if not OWNER_ID:
+        raise SystemExit("آیدی عددی خودت رو در OWNER_ID بذار.")
+    app = (
+        ApplicationBuilder()
+        .token(TOKEN)
+        .defaults(Defaults(parse_mode=ParseMode.HTML))
+        .concurrent_updates(True)
+        .connect_timeout(30)
+        .read_timeout(30)
+        .write_timeout(30)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
+    register(app)
+    app.run_polling(
+        allowed_updates=["message", "callback_query"],
+        drop_pending_updates=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -335,6 +335,10 @@ def error_detail(error: Exception) -> str:
 
 
 def explain_error(error: Exception) -> str:
+    # خطای داخلی yt-dlp: معمولاً یعنی سایت عوض شده و پشتیبانی‌اش خراب است
+    if isinstance(error, (AttributeError, TypeError, KeyError)):
+        return ("پشتیبانی این سایت فعلاً خراب است (سایت تغییر کرده). "
+                "تا وقتی yt-dlp به‌روز نشود دانلود از آن ممکن نیست.")
     text = str(error).lower()
     for needles, message in ERROR_HINTS:
         if any(needle in text for needle in needles):
